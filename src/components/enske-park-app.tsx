@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toZonedTime } from "date-fns-tz";
-import { Crosshair, Info } from "lucide-react";
+import { Crosshair, Minus, Plus } from "lucide-react";
 import {
   MapSearchControl,
   type GeocodeResult,
@@ -52,6 +52,10 @@ export function EnskeParkApp() {
   const [hoveredZone, setHoveredZone] = useState<HoveredMapFeature | null>(null);
   const [hoverClearToken, setHoverClearToken] = useState(0);
   const [clock, setClock] = useState<Date | null>(null);
+  const [hasZoomControls, setHasZoomControls] = useState(false);
+  const [zoomStep, setZoomStep] = useState<{ dir: 1 | -1; token: number } | null>(
+    null,
+  );
 
   const loadZones = useCallback(async () => {
     setZonesLoading(true);
@@ -94,6 +98,14 @@ export function EnskeParkApp() {
     const t = window.setTimeout(() => void loadZones(), 0);
     return () => window.clearTimeout(t);
   }, [loadZones]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(pointer: fine)");
+    const sync = () => setHasZoomControls(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
 
   useEffect(() => {
     let interval = 0;
@@ -390,6 +402,7 @@ export function EnskeParkApp() {
         flyTo={flyTo}
         onMapBackgroundClick={handleMapBackgroundClick}
         recenterToken={recenterToken}
+        zoomStep={zoomStep}
         activeZoneLabelKey={currentZoneLabelKey}
         selectedZoneKey={selectedZoneKey}
         hoverClearToken={hoverClearToken}
@@ -475,7 +488,7 @@ export function EnskeParkApp() {
       </div>
 
       <div
-        className="map-controls absolute z-20 flex flex-col items-end gap-2"
+        className="map-controls map-control-dock absolute z-20 items-end"
         style={{
           right: "max(12px, env(safe-area-inset-right))",
           bottom: "max(12px, env(safe-area-inset-bottom))",
@@ -486,31 +499,55 @@ export function EnskeParkApp() {
           onOpenChange={setSearchOpen}
           onSelect={handleSearchSelect}
         />
-        <div className="map-control-dock">
-          {mapContext == null && !searchOpen && (
+        <button
+          type="button"
+          className={`map-float-btn${followUser && position ? " map-float-btn--active" : ""}`}
+          aria-label="Naar mijn locatie"
+          disabled={!position}
+          onClick={() => {
+            clearContext();
+            setFollowUser(true);
+            setRecenterToken((t) => t + 1);
+          }}
+        >
+          <Crosshair className="h-[1.125rem] w-[1.125rem]" strokeWidth={2} aria-hidden />
+        </button>
+        {hasZoomControls && (
+          <div className="map-zoom-dock flex w-[var(--control-size)] flex-col overflow-hidden">
             <button
               type="button"
-              className="map-float-btn"
-              aria-label="Over Enske Park"
-              onClick={() => setMapContext({ type: "info" })}
+              className="map-float-btn map-float-btn--zoom"
+              aria-label="Zoom in"
+              onClick={() => setZoomStep({ dir: 1, token: Date.now() })}
             >
-              <Info className="h-[1.125rem] w-[1.125rem]" strokeWidth={2} aria-hidden />
+              <Plus className="h-[1.125rem] w-[1.125rem]" strokeWidth={2} aria-hidden />
             </button>
-          )}
+            <button
+              type="button"
+              className="map-float-btn map-float-btn--zoom"
+              aria-label="Zoom out"
+              onClick={() => setZoomStep({ dir: -1, token: Date.now() })}
+            >
+              <Minus className="h-[1.125rem] w-[1.125rem]" strokeWidth={2} aria-hidden />
+            </button>
+          </div>
+        )}
+        {mapContext == null && !searchOpen && (
           <button
             type="button"
-            className={`map-float-btn${followUser && position ? " map-float-btn--active" : ""}`}
-            aria-label="Naar mijn locatie"
-            disabled={!position}
-            onClick={() => {
-              clearContext();
-              setFollowUser(true);
-              setRecenterToken((t) => t + 1);
-            }}
+            className="map-float-btn"
+            aria-label="Over Enske Park"
+            onClick={() => setMapContext({ type: "info" })}
           >
-            <Crosshair className="h-[1.125rem] w-[1.125rem]" strokeWidth={2} aria-hidden />
+            <img
+              src="/icon.png"
+              alt=""
+              width={22}
+              height={22}
+              className="map-float-app-icon"
+            />
           </button>
-        </div>
+        )}
       </div>
     </div>
   );

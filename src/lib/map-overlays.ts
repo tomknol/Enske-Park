@@ -21,8 +21,6 @@ import {
 import { mapPaintTransition, motionMs, MOTION, prefersReducedMotion } from "@/lib/motion";
 import { ZONE_LABEL_FONT } from "@/lib/zone-labels";
 
-export const GARAGE_BADGE_ICON = "garage-badge-v6";
-
 function markerEmphasisScale(hover = 1.05): ExpressionSpecification {
   return [
     "case",
@@ -79,6 +77,13 @@ export function garageDetailText(g: GarageMarkerData): string {
   return garageMarkerText(g.vacant, g.live);
 }
 
+/** Compact occupancy for the fixed-size badge. The full "P 184" label does not fit. */
+export function garageBadgeText(g: GarageMarkerData): string {
+  if (!g.live || g.vacant == null) return "P";
+  if (g.vacant === 0) return "VOL";
+  return String(g.vacant);
+}
+
 export function buildGarageCollection(
   garages: GarageMarkerData[],
 ): FeatureCollection<Point> {
@@ -93,7 +98,7 @@ export function buildGarageCollection(
         properties: {
           kind: "garage",
           id: g.id,
-          textCompact: garageDetailText(g),
+          textCompact: garageBadgeText(g),
           textDetail: garageDetailText(g),
           ariaLabel: `${g.label}, ${
             g.live && g.vacant != null ? garageDetailText(g) : "Bezetting onbekend"
@@ -209,83 +214,6 @@ function setSourceData(map: MaplibreMap, id: string, data: FeatureCollection) {
   map.addSource(id, { type: "geojson", data });
 }
 
-const GARAGE_BADGE_PIXEL_RATIO = 2;
-const GARAGE_BADGE_PAD = 10;
-const GARAGE_BADGE_SHAPE_W = 44;
-const GARAGE_BADGE_SHAPE_H = 44;
-const GARAGE_BADGE_RADIUS = 10;
-
-/** Negative inside the rounded square. Distance is in bitmap pixels. */
-function roundedRectDistance(
-  px: number,
-  py: number,
-  left: number,
-  top: number,
-  width: number,
-  height: number,
-  radius: number,
-): number {
-  const halfW = width / 2;
-  const halfH = height / 2;
-  const qx = Math.abs(px - (left + halfW)) - (halfW - radius);
-  const qy = Math.abs(py - (top + halfH)) - (halfH - radius);
-  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius;
-}
-
-export function createGarageBadgeImageData(): ImageData {
-  const width = GARAGE_BADGE_SHAPE_W + GARAGE_BADGE_PAD * 2;
-  const height = GARAGE_BADGE_SHAPE_H + GARAGE_BADGE_PAD * 2;
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Garage badge canvas is unavailable");
-  const image = ctx.createImageData(width, height);
-  const pixels = image.data;
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const distance = roundedRectDistance(
-        x + 0.5,
-        y + 0.5,
-        GARAGE_BADGE_PAD,
-        GARAGE_BADGE_PAD,
-        GARAGE_BADGE_SHAPE_W,
-        GARAGE_BADGE_SHAPE_H,
-        GARAGE_BADGE_RADIUS,
-      );
-      const screenDistance = distance / GARAGE_BADGE_PIXEL_RATIO;
-      const alpha = Math.max(0, Math.min(255, Math.round(192 - screenDistance * (255 / 8))));
-      const offset = (y * width + x) * 4;
-      pixels[offset] = 255;
-      pixels[offset + 1] = 255;
-      pixels[offset + 2] = 255;
-      pixels[offset + 3] = alpha;
-    }
-  }
-  return image;
-}
-
-function ensureGarageBadgeImage(map: MaplibreMap) {
-  if (typeof document === "undefined" || map.hasImage(GARAGE_BADGE_ICON)) return;
-  const shapeRight = GARAGE_BADGE_PAD + GARAGE_BADGE_SHAPE_W;
-  const shapeBottom = GARAGE_BADGE_PAD + GARAGE_BADGE_SHAPE_H;
-  map.addImage(GARAGE_BADGE_ICON, createGarageBadgeImageData(), {
-    pixelRatio: GARAGE_BADGE_PIXEL_RATIO,
-    sdf: true,
-    content: [
-      GARAGE_BADGE_PAD + 4,
-      GARAGE_BADGE_PAD + 4,
-      shapeRight - 4,
-      shapeBottom - 4,
-    ],
-    stretchX: [[GARAGE_BADGE_PAD + 12, shapeRight - 12]],
-    stretchY: [[GARAGE_BADGE_PAD + 12, shapeBottom - 12]],
-    // TextFit is a const enum and is not importable. The runtime values are these strings.
-    textFitWidth: "stretchOnly",
-    textFitHeight: "proportional",
-  } as NonNullable<Parameters<MaplibreMap["addImage"]>[2]>);
-}
-
 function ensureStadserfAccessImages(map: MaplibreMap) {
   if (typeof document === "undefined") return;
   for (const direction of Object.keys(STADSERF_ACCESS_ICON) as StadserfAccessDirection[]) {
@@ -296,16 +224,41 @@ function ensureStadserfAccessImages(map: MaplibreMap) {
   }
 }
 
+/** Same screen size as Stadserf openings: 16px at z11, 22px at z14, 26px at z17. */
+const OVERLAY_MARKER_RADIUS = { z11: 8, z14: 11, z17: 13 } as const;
+
 const ACCESS_MARKER_RADIUS: ExpressionSpecification = [
   "interpolate",
   ["linear"],
   ["zoom"],
   11,
-  ["*", markerEmphasisScale(), 8],
+  ["*", markerEmphasisScale(), OVERLAY_MARKER_RADIUS.z11],
   14,
-  ["*", markerEmphasisScale(), 11],
+  ["*", markerEmphasisScale(), OVERLAY_MARKER_RADIUS.z14],
   17,
-  ["*", markerEmphasisScale(), 13],
+  ["*", markerEmphasisScale(), OVERLAY_MARKER_RADIUS.z17],
+];
+
+const OVERLAY_HIT_RADIUS: ExpressionSpecification = [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  11,
+  12,
+  17,
+  16,
+];
+
+const GARAGE_TEXT_SIZE: ExpressionSpecification = [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  11,
+  (8 * OVERLAY_MARKER_RADIUS.z11) / OVERLAY_MARKER_RADIUS.z14,
+  14,
+  8,
+  17,
+  (8 * OVERLAY_MARKER_RADIUS.z17) / OVERLAY_MARKER_RADIUS.z14,
 ];
 
 const ACCESS_ICON_SIZE: ExpressionSpecification = [
@@ -352,15 +305,7 @@ function ensureStadserfAccessLayers(map: MaplibreMap) {
       type: "circle",
       source: STADSERF_ACCESS_SOURCE,
       paint: {
-        "circle-radius": [
-          "interpolate",
-          ["linear"],
-          ["zoom"],
-          11,
-          12,
-          17,
-          16,
-        ],
+        "circle-radius": OVERLAY_HIT_RADIUS,
         "circle-color": "#000000",
         "circle-opacity": 0,
         "circle-pitch-alignment": "viewport",
@@ -501,14 +446,13 @@ export function ensureMapOverlayLayers(map: MaplibreMap) {
     });
   }
 
-  for (const id of [GARAGES_LABEL_LAYER, GARAGES_LABEL_DETAIL_LAYER]) {
-    if (map.getLayer(id)) map.removeLayer(id);
+  if (map.getLayer(GARAGES_LABEL_DETAIL_LAYER)) {
+    map.removeLayer(GARAGES_LABEL_DETAIL_LAYER);
   }
   const existingGarageFill = map.getLayer(GARAGES_FILL_LAYER);
-  if (existingGarageFill && existingGarageFill.type !== "symbol") {
+  if (existingGarageFill && existingGarageFill.type !== "circle") {
     map.removeLayer(GARAGES_FILL_LAYER);
   }
-  ensureGarageBadgeImage(map);
 
   if (!map.getLayer(GARAGES_HIT_LAYER)) {
     map.addLayer({
@@ -516,62 +460,33 @@ export function ensureMapOverlayLayers(map: MaplibreMap) {
       type: "circle",
       source: GARAGES_SOURCE,
       paint: {
-        "circle-radius": 18,
         "circle-color": "#000000",
         "circle-opacity": 0,
+        "circle-pitch-alignment": "viewport",
+        "circle-pitch-scale": "viewport",
       },
     });
   }
+  map.setPaintProperty(GARAGES_HIT_LAYER, "circle-radius", OVERLAY_HIT_RADIUS);
 
   if (!map.getLayer(GARAGES_FILL_LAYER)) {
     map.addLayer({
       id: GARAGES_FILL_LAYER,
-      type: "symbol",
+      type: "circle",
       source: GARAGES_SOURCE,
-      layout: {
-        "icon-image": GARAGE_BADGE_ICON,
-        "icon-anchor": "center",
-        "icon-text-fit": "width",
-        "icon-text-fit-padding": [1, 4, 1, 4],
-        "icon-allow-overlap": true,
-        "icon-ignore-placement": true,
-        "icon-pitch-alignment": "viewport",
-        "text-field": ["get", "textDetail"],
-        "text-font": [...ZONE_LABEL_FONT],
-        "text-size": 10,
-        "text-anchor": "center",
-        "text-allow-overlap": true,
-        "text-ignore-placement": true,
-        "text-optional": false,
-        "text-padding": 0,
-        "text-max-width": 12,
-        "text-pitch-alignment": "viewport",
+      paint: {
+        "circle-pitch-alignment": "viewport",
+        "circle-pitch-scale": "viewport",
       },
     });
   }
-
-  map.setLayoutProperty(GARAGES_FILL_LAYER, "icon-image", GARAGE_BADGE_ICON);
-  map.setLayoutProperty(GARAGES_FILL_LAYER, "icon-text-fit", "width");
-  map.setLayoutProperty(GARAGES_FILL_LAYER, "icon-text-fit-padding", [1, 4, 1, 4]);
-  map.setLayoutProperty(GARAGES_FILL_LAYER, "text-size", 10);
-
-  const garageHaloWidth: ExpressionSpecification = [
-    "case",
-    ["boolean", ["feature-state", "selected"], false],
-    3.25,
-    ["boolean", ["feature-state", "hover"], false],
-    2.15,
-    1.35,
-  ];
-  const garageHaloColor: ExpressionSpecification = [
-    "case",
-    ["boolean", ["feature-state", "selected"], false],
-    "#f4f8fd",
-    ["boolean", ["feature-state", "hover"], false],
-    "#d7ebfb",
-    "#7eb0e0",
-  ];
-  map.setPaintProperty(GARAGES_FILL_LAYER, "icon-color", [
+  map.setPaintProperty(GARAGES_FILL_LAYER, "circle-radius", ACCESS_MARKER_RADIUS);
+  map.setPaintProperty(
+    GARAGES_FILL_LAYER,
+    "circle-radius-transition",
+    mapPaintTransition(MOTION.fast),
+  );
+  map.setPaintProperty(GARAGES_FILL_LAYER, "circle-color", [
     "case",
     ["boolean", ["feature-state", "selected"], false],
     "#1b365c",
@@ -581,34 +496,67 @@ export function ensureMapOverlayLayers(map: MaplibreMap) {
   ]);
   map.setPaintProperty(
     GARAGES_FILL_LAYER,
-    "icon-color-transition",
+    "circle-color-transition",
     mapPaintTransition(MOTION.fast),
   );
-  map.setPaintProperty(GARAGES_FILL_LAYER, "icon-opacity", [
+  map.setPaintProperty(GARAGES_FILL_LAYER, "circle-stroke-width", [
+    "case",
+    ["boolean", ["feature-state", "selected"], false],
+    1.75,
+    ["boolean", ["feature-state", "hover"], false],
+    1.45,
+    1.15,
+  ]);
+  map.setPaintProperty(
+    GARAGES_FILL_LAYER,
+    "circle-stroke-width-transition",
+    mapPaintTransition(MOTION.fast),
+  );
+  map.setPaintProperty(GARAGES_FILL_LAYER, "circle-stroke-color", [
+    "case",
+    ["boolean", ["feature-state", "selected"], false],
+    "#f4f8fd",
+    ["boolean", ["feature-state", "hover"], false],
+    "#d7ebfb",
+    "#7eb0e0",
+  ]);
+  map.setPaintProperty(
+    GARAGES_FILL_LAYER,
+    "circle-stroke-color-transition",
+    mapPaintTransition(MOTION.fast),
+  );
+  map.setPaintProperty(GARAGES_FILL_LAYER, "circle-opacity", [
     "case",
     markerEmphasisActive(),
     1,
     0.92,
   ]);
-  map.setPaintProperty(
-    GARAGES_FILL_LAYER,
-    "icon-opacity-transition",
-    mapPaintTransition(MOTION.fast),
-  );
-  map.setPaintProperty(GARAGES_FILL_LAYER, "icon-halo-width", garageHaloWidth);
-  map.setPaintProperty(
-    GARAGES_FILL_LAYER,
-    "icon-halo-width-transition",
-    mapPaintTransition(MOTION.fast),
-  );
-  map.setPaintProperty(GARAGES_FILL_LAYER, "icon-halo-color", garageHaloColor);
-  map.setPaintProperty(
-    GARAGES_FILL_LAYER,
-    "icon-halo-color-transition",
-    mapPaintTransition(MOTION.fast),
-  );
-  map.setPaintProperty(GARAGES_FILL_LAYER, "icon-halo-blur", 0.15);
-  map.setPaintProperty(GARAGES_FILL_LAYER, "text-color", [
+  map.setPaintProperty(GARAGES_FILL_LAYER, "circle-stroke-opacity", 1);
+
+  if (!map.getLayer(GARAGES_LABEL_LAYER)) {
+    map.addLayer({
+      id: GARAGES_LABEL_LAYER,
+      type: "symbol",
+      source: GARAGES_SOURCE,
+      layout: {
+        "text-field": ["get", "textCompact"],
+        "text-font": [...ZONE_LABEL_FONT],
+        "text-anchor": "center",
+        "text-justify": "center",
+        "text-offset": [0, 0],
+        "text-allow-overlap": true,
+        "text-ignore-placement": true,
+        "text-optional": false,
+        "text-padding": 0,
+        "text-max-width": 6,
+        "text-pitch-alignment": "viewport",
+        "text-rotation-alignment": "viewport",
+      },
+    });
+  }
+  map.setLayoutProperty(GARAGES_LABEL_LAYER, "text-field", ["get", "textCompact"]);
+  map.setLayoutProperty(GARAGES_LABEL_LAYER, "text-size", GARAGE_TEXT_SIZE);
+  map.setPaintProperty(GARAGES_LABEL_LAYER, "text-color", [
     "case",
     ["boolean", ["feature-state", "selected"], false],
     "#ffffff",
@@ -617,11 +565,11 @@ export function ensureMapOverlayLayers(map: MaplibreMap) {
     "#d5e6f6",
   ]);
   map.setPaintProperty(
-    GARAGES_FILL_LAYER,
+    GARAGES_LABEL_LAYER,
     "text-color-transition",
     mapPaintTransition(MOTION.fast),
   );
-  map.setPaintProperty(GARAGES_FILL_LAYER, "text-halo-width", 0);
+  map.setPaintProperty(GARAGES_LABEL_LAYER, "text-halo-width", 0);
 
   if (!map.getLayer(DESTINATION_LAYER)) {
     map.addLayer({

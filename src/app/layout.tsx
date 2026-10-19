@@ -26,15 +26,20 @@ export const metadata: Metadata = {
     locale: "nl_NL",
     siteName: "Enske Park",
     url: "/",
+    images: [
+      {
+        url: "/icon.png",
+        width: 1024,
+        height: 1024,
+        alt: "Enske Park",
+      },
+    ],
   },
   twitter: {
     card: "summary",
     title,
     description,
-  },
-  icons: {
-    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
-    apple: [{ url: "/icon.svg" }],
+    images: ["/icon.png"],
   },
 };
 
@@ -61,6 +66,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               applicationCategory: "TravelApplication",
               operatingSystem: "Web",
               description,
+              image: "https://enske-park.vercel.app/icon.png",
               areaServed: { "@type": "City", name: "Enschede" },
             }),
           }}

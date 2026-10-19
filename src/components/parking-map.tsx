@@ -3,7 +3,6 @@
 import {
   GeoJSONSource,
   Map as MaplibreMap,
-  NavigationControl,
   setWorkerUrl,
   type ExpressionSpecification,
   type MapMouseEvent,
@@ -39,6 +38,7 @@ import {
   ensureMapOverlayLayers,
   GARAGES_FILL_LAYER,
   GARAGES_HIT_LAYER,
+  GARAGES_LABEL_LAYER,
   GARAGES_SOURCE,
   OVERLAY_HIT_LAYERS,
   setDestinationOverlayData,
@@ -92,6 +92,7 @@ type ParkingMapProps = {
   flyTo: { lon: number; lat: number; token: number } | null;
   onMapBackgroundClick: (payload: { lon: number; lat: number }) => void;
   recenterToken: number;
+  zoomStep?: { dir: 1 | -1; token: number } | null;
   activeZoneLabelKey: string | null;
   selectedZoneKey: string | null;
   hoverClearToken?: number;
@@ -521,6 +522,7 @@ export function ParkingMap({
   flyTo,
   onMapBackgroundClick,
   recenterToken,
+  zoomStep = null,
   activeZoneLabelKey,
   selectedZoneKey,
   hoverClearToken = 0,
@@ -855,13 +857,6 @@ export function ParkingMap({
       touchPitch: false,
     });
 
-    if (window.matchMedia("(pointer: fine)").matches) {
-      map.addControl(
-        new NavigationControl({ showCompass: false, visualizePitch: false }),
-        "bottom-right",
-      );
-    }
-
     map.touchZoomRotate.disableRotation();
 
     let pendingTouch: {
@@ -1048,7 +1043,11 @@ export function ParkingMap({
         };
 
         const pointerIsInteractive = (point: MapMouseEvent["point"]) => {
-          const garageHit = queryTop(point, [GARAGES_HIT_LAYER, GARAGES_FILL_LAYER]);
+          const garageHit = queryTop(point, [
+            GARAGES_HIT_LAYER,
+            GARAGES_FILL_LAYER,
+            GARAGES_LABEL_LAYER,
+          ]);
           if (garageHit?.properties?.kind === "garage" && garageHit.properties?.id) return true;
           const accessHit = queryTop(point, [
             STADSERF_ACCESS_HIT_LAYER,
@@ -1081,7 +1080,11 @@ export function ParkingMap({
             if (featureHoverActive() || outsideHoverRef.current) clearHoverEmphasis();
             return;
           }
-          const garageHit = queryTop(point, [GARAGES_HIT_LAYER, GARAGES_FILL_LAYER]);
+          const garageHit = queryTop(point, [
+            GARAGES_HIT_LAYER,
+            GARAGES_FILL_LAYER,
+            GARAGES_LABEL_LAYER,
+          ]);
           const garageId = garageHit?.properties?.id as string | undefined;
           if (garageHit?.properties?.kind === "garage" && garageId) {
             const garage = garageByIdRef.current.get(garageId);
@@ -1215,6 +1218,16 @@ export function ParkingMap({
       });
     }
   }, [followUser, position, recenterToken]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !zoomStep) return;
+    map.easeTo({
+      zoom: map.getZoom() + zoomStep.dir,
+      duration: 220,
+      ...FLAT_CAMERA,
+    });
+  }, [zoomStep]);
 
   useEffect(() => {
     const map = mapRef.current;

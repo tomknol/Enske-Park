@@ -4,6 +4,7 @@ import {
   buildDestinationCollection,
   buildGarageCollection,
   buildUserLocationCollection,
+  garageBadgeText,
   garageDetailText,
 } from "@/lib/map-overlays";
 import type { GarageMarkerData } from "@/lib/garages";
@@ -39,6 +40,14 @@ describe("garage overlay labels", () => {
     ).toBe("P");
   });
 
+  it("keeps a compact badge label so the marker can match Stadserf openings", () => {
+    expect(garageBadgeText(garage({ vacant: 184 }))).toBe("184");
+    expect(garageBadgeText(garage({ vacant: 0, level: "full" }))).toBe("VOL");
+    expect(
+      garageBadgeText(garage({ vacant: null, live: false, level: "unknown" })),
+    ).toBe("P");
+  });
+
   it("keeps the same lon/lat when the marker text changes", () => {
     const quiet = buildGarageCollection([
       garage({ vacant: null, live: false, level: "unknown" }),
@@ -46,8 +55,11 @@ describe("garage overlay labels", () => {
     const live = buildGarageCollection([garage({ vacant: 184 })]).features[0];
     expect(quiet.geometry.coordinates).toEqual([6.901198, 52.216916]);
     expect(live.geometry.coordinates).toEqual(quiet.geometry.coordinates);
-    expect(quiet.properties).toMatchObject({ textDetail: "P" });
-    expect(live.properties).toMatchObject({ textDetail: "P 184" });
+    expect(quiet.properties).toMatchObject({ textCompact: "P", textDetail: "P" });
+    expect(live.properties).toMatchObject({
+      textCompact: "184",
+      textDetail: "P 184",
+    });
   });
 });
 

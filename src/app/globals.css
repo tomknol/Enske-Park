@@ -721,6 +721,14 @@ body {
   outline-offset: 2px;
 }
 
+.park-info-icon {
+  display: block;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 12px;
+  border-radius: 16px;
+}
+
 .park-info-title {
   margin: 0;
   text-align: center;
@@ -811,12 +819,6 @@ body {
   pointer-events: auto;
 }
 
-@media (pointer: fine) {
-  .map-controls {
-    bottom: max(4.75rem, calc(env(safe-area-inset-bottom) + 3.75rem)) !important;
-  }
-}
-
 .map-control-dock {
   display: flex;
   flex-direction: column;
@@ -871,6 +873,36 @@ body {
 .map-float-btn--active {
   color: var(--map-accent);
   background: var(--map-accent-soft);
+}
+
+.map-zoom-dock {
+  display: flex;
+  flex-direction: column;
+  width: var(--control-size);
+  overflow: hidden;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--map-radius-control);
+  background: rgba(14, 16, 21, 0.92);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.38);
+}
+
+.map-float-btn--zoom {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.map-float-btn--zoom + .map-float-btn--zoom {
+  border-top: 1px solid var(--panel-border);
+}
+
+.map-float-app-icon {
+  display: block;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 6px;
+  object-fit: cover;
 }
 
 .app-boot {

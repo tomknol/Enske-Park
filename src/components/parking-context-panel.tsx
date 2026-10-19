@@ -459,6 +459,13 @@ function PanelContents(props: ParkingContextPanelProps) {
     return (
       <div data-tone="neutral">
         <PanelClose onClear={onClearContext} />
+        <img
+          src="/icon.png"
+          alt=""
+          width={64}
+          height={64}
+          className="park-info-icon"
+        />
         <p className="park-info-title">ENSKE PARK</p>
         <p className="park-info-body">
           Parkeerzones en tarieven voor Enschede. Zie waar de zones zitten.
