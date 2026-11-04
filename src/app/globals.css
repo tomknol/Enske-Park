@@ -38,9 +38,11 @@
   --motion-fast: 140ms;
   --motion-normal: 200ms;
   --motion-slow: 240ms;
-  --motion-panel-out: 120ms;
-  --motion-panel-in: 180ms;
+  --motion-panel-out: 140ms;
+  --motion-panel-in: 220ms;
+  --motion-island: 340ms;
   --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-island: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -50,6 +52,7 @@
     --motion-slow: 0ms;
     --motion-panel-out: 0ms;
     --motion-panel-in: 0ms;
+    --motion-island: 0ms;
   }
 }
 
@@ -99,41 +102,52 @@ body {
 
 /* ——— Unified status panel ——— */
 .park-panel-content {
-  display: grid;
+  position: relative;
   width: 100%;
 }
 
 .park-panel-layer {
-  grid-area: 1 / 1;
   min-width: 0;
 }
 
 .park-panel-layer.is-in {
+  position: relative;
   z-index: 1;
-  animation: park-content-in var(--motion-panel-in) var(--motion-ease) both;
+  animation: park-content-in var(--motion-panel-in) var(--motion-ease-island) both;
 }
 
 .park-panel-layer.is-out {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
   z-index: 0;
   pointer-events: none;
-  animation: park-content-out var(--motion-panel-out) var(--motion-ease) both;
+  animation: park-content-out var(--motion-panel-out) var(--motion-ease-island) both;
 }
 
 @keyframes park-content-in {
   from {
     opacity: 0;
+    transform: translateY(6px);
+    filter: blur(5px);
   }
   to {
     opacity: 1;
+    transform: none;
+    filter: none;
   }
 }
 
 @keyframes park-content-out {
   from {
     opacity: 1;
+    transform: none;
+    filter: none;
   }
   to {
     opacity: 0;
+    transform: translateY(-5px);
+    filter: blur(5px);
   }
 }
 
@@ -142,6 +156,20 @@ body {
   .park-panel-layer.is-out {
     animation: none;
     opacity: 1;
+    filter: none;
+    transform: none;
+  }
+
+  .park-panel--island,
+  .park-panel--island.is-ready,
+  .map-search,
+  .map-search-results,
+  .map-control-dock > *,
+  .park-info-icon {
+    height: auto !important;
+    animation: none;
+    transition: none;
+    transform: none;
   }
 }
 
@@ -151,9 +179,9 @@ body {
   opacity: 0;
   transform: translateY(-6px);
   transition:
-    grid-template-rows var(--motion-slow) var(--motion-ease),
-    opacity var(--motion-normal) var(--motion-ease),
-    transform var(--motion-slow) var(--motion-ease);
+    grid-template-rows var(--motion-island) var(--motion-ease-island),
+    opacity var(--motion-normal) var(--motion-ease-island),
+    transform var(--motion-island) var(--motion-ease-island);
 }
 
 .park-expand.is-open {
@@ -176,6 +204,36 @@ body {
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
   box-shadow: var(--panel-shadow);
+}
+
+.park-panel--island {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 22px;
+  animation: park-island-enter var(--motion-island) var(--motion-ease-island) both;
+}
+
+.park-panel--island.is-ready {
+  transition:
+    height var(--motion-island) var(--motion-ease-island),
+    background var(--motion-normal) var(--motion-ease),
+    border-color var(--motion-normal) var(--motion-ease),
+    box-shadow var(--motion-normal) var(--motion-ease);
+}
+
+.park-panel-inner {
+  padding: 12px 14px 11px;
+}
+
+@keyframes park-island-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* Reserve the dismiss control so the price column does not shift when it appears. */
@@ -577,6 +635,19 @@ body {
 
 .map-search {
   width: min(18rem, calc(100vw - 5rem));
+  transform-origin: bottom right;
+  animation: map-search-in var(--motion-island) var(--motion-ease-island) both;
+}
+
+@keyframes map-search-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .map-search-bar {
@@ -617,6 +688,8 @@ body {
   border: 1px solid var(--panel-border);
   overflow: hidden;
   box-shadow: var(--panel-shadow);
+  transform-origin: top right;
+  animation: park-content-in var(--motion-panel-in) var(--motion-ease-island) both;
 }
 
 .map-search-result {
@@ -727,6 +800,7 @@ body {
   height: 64px;
   margin: 0 auto 12px;
   border-radius: 16px;
+  animation: park-island-enter var(--motion-island) var(--motion-ease-island) both;
 }
 
 .park-info-title {
@@ -744,6 +818,10 @@ body {
   font-size: 0.75rem;
   line-height: 1.45;
   color: var(--map-text-muted);
+}
+
+.park-info-body + .park-info-body {
+  margin-top: 8px;
 }
 
 /* MapLibre controls */
@@ -828,6 +906,37 @@ body {
   background: transparent;
   box-shadow: none;
   overflow: visible;
+}
+
+.map-control-dock > * {
+  animation: map-float-in var(--motion-island) var(--motion-ease-island) both;
+}
+
+.map-control-dock > *:nth-child(1) {
+  animation-delay: 20ms;
+}
+
+.map-control-dock > *:nth-child(2) {
+  animation-delay: 55ms;
+}
+
+.map-control-dock > *:nth-child(3) {
+  animation-delay: 90ms;
+}
+
+.map-control-dock > *:nth-child(4) {
+  animation-delay: 125ms;
+}
+
+@keyframes map-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .map-float-btn {

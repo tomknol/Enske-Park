@@ -28,7 +28,7 @@ export async function GET(request: Request) {
     const res = await fetch(url, {
       headers: {
         Accept: "application/json",
-        "User-Agent": "EnskePark/1.0 (https://enske-park.vercel.app)",
+        "User-Agent": "EnskePark/1.0 (https://www.enskepark.nl)",
       },
       next: { revalidate: 86400 },
     });

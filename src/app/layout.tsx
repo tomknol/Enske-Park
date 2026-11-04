@@ -8,6 +8,7 @@ const dmSans = DM_Sans({
   weight: ["400", "500", "600", "700"],
 });
 
+const siteUrl = "https://www.enskepark.nl";
 const title = "Enske Park – Parkeerzones en tarieven Enschede";
 const description =
   "Zie waar de parkeerzones in Enschede zitten en wat parkeren daar kost. Kaart met betaald parkeren, vergunningzones en garages.";
@@ -16,7 +17,7 @@ export const metadata: Metadata = {
   title,
   description,
   applicationName: "Enske Park",
-  metadataBase: new URL("https://enske-park.vercel.app"),
+  metadataBase: new URL(siteUrl),
   alternates: { canonical: "/" },
   robots: { index: true, follow: true },
   openGraph: {
@@ -61,12 +62,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               "@context": "https://schema.org",
               "@type": "WebApplication",
               name: "Enske Park",
-              url: "https://enske-park.vercel.app",
+              url: siteUrl,
               inLanguage: "nl-NL",
               applicationCategory: "TravelApplication",
               operatingSystem: "Web",
               description,
-              image: "https://enske-park.vercel.app/icon.png",
+              image: `${siteUrl}/icon.png`,
               areaServed: { "@type": "City", name: "Enschede" },
             }),
           }}

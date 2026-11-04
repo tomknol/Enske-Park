@@ -4,8 +4,10 @@ export const MOTION = {
   normal: 200,
   slow: 280,
   /** Overlapping inner-content crossfade. Matches the CSS variables. */
-  panelOut: 120,
-  panelIn: 180,
+  panelOut: 140,
+  panelIn: 220,
+  /** Dynamic Island height morph. */
+  island: 340,
 } as const;
 
 export function prefersReducedMotion(): boolean {

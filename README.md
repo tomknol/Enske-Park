@@ -2,7 +2,7 @@
 
 Kaart van de parkeerzones in Enschede: zie waar de zones zitten, plus live parkeerstatus op basis van je locatie, tarieven, countdown, kosteninschatting, garages en lichte adreszoek.
 
-**Productie:** [enske-park.vercel.app](https://enske-park.vercel.app)
+**Productie:** [www.enskepark.nl](https://www.enskepark.nl)
 
 Geen accounts, geen database. GPS en zone-bepaling blijven in de browser.
 
@@ -126,7 +126,7 @@ src/
 ├── components/       # enske-park-app, parking-map, parking-context-panel, map-search-control
 ├── data/             # duration-restrictions-data, stadserf-boundary-data, stadserf-access-points-data
 ├── lib/
-│   ├── tariffs.ts
+│   ├── tariffs.ts / garage-tariffs.ts
 │   ├── holidays-nl.ts / holidays-de.ts
 │   ├── parking-schedule.ts
 │   ├── parking-status.ts
@@ -156,16 +156,16 @@ Optioneel: `NEXT_PUBLIC_MAP_STYLE_URL` (zie `.env.example`).
 
 ## Onderhoud
 
-1. **Tarieven/tijden:** `tariffs.ts`  
+1. **Tarieven/tijden:** `tariffs.ts` (straat) en `garage-tariffs.ts` (gemeentelijke garages)  
 2. **Feestdagen:** `holidays-nl.ts` (soorten blijven leidend)  
 3. **Max. duur straten:** `duration-restrictions-data.ts` + bronvermelding  
 4. **Stadserf:** `stadserf.ts` (venstertijd + € dagontheffing), `stadserf-boundary-data.ts` (NDW `ZE Enschede`-polygoon) en `stadserf-access-points-data.ts` (voertuigopeningen op de grens).  
-5. **Garages:** `npr-garages.ts` (Enschede-faciliteiten 153_HEEK, 153_IRE, 153_MOO, 153_STAT, 153_HERM, 153_BROU) en `garages.ts`  
+5. **Garages:** `npr-garages.ts` (Enschede-faciliteiten 153_HEEK, 153_IRE, 153_MOO, 153_STAT, 153_HERM, 153_BROU) en `garages.ts`. Bron tarieven: [Parkeertarieven en parkeerlocaties](https://www.enschede.nl/parkeertarieven-en-parkeerlocaties)  
 
 ---
 
 ## Disclaimer
 
-Hulpmiddel op basis van open data. **Borden en officiële aanwijzingen ter plaatse zijn leidend.**
+Onofficieel hulpmiddel op basis van open data. Geen gemeente-app. **Borden en officiële aanwijzingen ter plaatse zijn leidend.** GPS blijft in de browser.
 
 Versie: `package.json` → `version` (nu `1.0`).

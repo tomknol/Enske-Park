@@ -30,6 +30,7 @@ import {
   stadserfAccessWindowCopy,
   stadserfSelectedDetails,
 } from "@/lib/stadserf";
+import { useIslandHeight } from "@/hooks/use-island-height";
 import { MOTION, motionMs, prefersReducedMotion } from "@/lib/motion";
 import { hoverMotionId, panelMotionKey } from "@/lib/panel-motion";
 
@@ -66,7 +67,7 @@ type ModuleCells = {
   left: string;
   center: string;
   right: string;
-  rightMode?: "rate" | "free" | "permit" | "access" | "exemption";
+  rightMode?: "rate" | "free" | "permit" | "access" | "exemption" | "empty";
   secondary: string;
   schedule?: string | null;
   accent?: string | null;
@@ -136,9 +137,9 @@ function parkingModuleCells(
 }
 
 function priceCellClass(
-  mode: "rate" | "free" | "permit" | "access" | "exemption",
+  mode: "rate" | "free" | "permit" | "access" | "exemption" | "empty",
 ): string {
-  if (mode === "rate") return "park-module-price tabular-nums";
+  if (mode === "rate" || mode === "empty") return "park-module-price tabular-nums";
   if (mode === "free") return "park-module-price park-module-price--free tabular-nums";
   if (mode === "access") return "park-module-price park-module-price--access tabular-nums";
   if (mode === "exemption") {
@@ -276,7 +277,13 @@ function panelSignature(props: ParkingContextPanelProps): string {
     });
   }
   if (context?.type === "zone" || context?.type === "point" || context?.type === "destination") {
-    const snap = resolveParkingAtLocation(context.kind, context.zoneRaw, clock);
+    const point =
+      context.type === "point" || context.type === "destination"
+        ? { lon: context.lon, lat: context.lat }
+        : context.lon != null && context.lat != null
+          ? { lon: context.lon, lat: context.lat }
+          : null;
+    const snap = resolveParkingAtLocation(context.kind, context.zoneRaw, clock, point);
     const id =
       context.type === "zone"
         ? `zone:${context.kind}:${context.zoneRaw ?? ""}`
@@ -380,11 +387,18 @@ function PanelExpand({ open, children }: { open: boolean; children: ReactNode })
 }
 
 export function ParkingContextPanel(props: ParkingContextPanelProps) {
+  const { ref, height, canAnimate } = useIslandHeight();
+
   return (
-    <div className="park-panel pointer-events-auto">
-      <PanelCrossfade signature={panelSignature(props)}>
-        <PanelContents {...props} />
-      </PanelCrossfade>
+    <div
+      className={`park-panel park-panel--island pointer-events-auto${canAnimate ? " is-ready" : ""}`}
+      style={canAnimate && height != null ? { height } : undefined}
+    >
+      <div ref={ref} className="park-panel-inner">
+        <PanelCrossfade signature={panelSignature(props)}>
+          <PanelContents {...props} />
+        </PanelCrossfade>
+      </div>
     </div>
   );
 }
@@ -427,7 +441,7 @@ function PanelContents(props: ParkingContextPanelProps) {
 
   if (hoverReplacesContext(hoveredZone, mapContext)) {
     if (hoveredZone.kind === "garage") {
-      return <GarageHoverModule garage={hoveredZone.garage} />;
+      return <GarageHoverModule garage={hoveredZone.garage} clock={clock} />;
     }
     if (hoveredZone.kind === "stadserf-access") {
       const access = getStadserfAccessPoint(hoveredZone.id);
@@ -468,10 +482,13 @@ function PanelContents(props: ParkingContextPanelProps) {
         />
         <p className="park-info-title">ENSKE PARK</p>
         <p className="park-info-body">
-          Parkeerzones en tarieven voor Enschede. Zie waar de zones zitten.
-          Borden ter plaatse zijn leidend.
-          Live garagebezetting komt van RDW / Nationaal Parkeerregister en verschijnt
-          alleen als de telling recent is.
+          Onofficieel hulpmiddel voor parkeren in Enschede. Dit is geen app van de
+          gemeente. Borden en aanwijzingen ter plaatse zijn leidend.
+        </p>
+        <p className="park-info-body">
+          Je locatie blijft op dit toestel. Zones komen van de gemeente Enschede,
+          garagebezetting van RDW / Nationaal Parkeerregister, de kaart van
+          OpenStreetMap.
         </p>
       </div>
     );
@@ -480,7 +497,7 @@ function PanelContents(props: ParkingContextPanelProps) {
   if (mapContext?.type === "garage") {
     return (
       <StatusModule
-        {...garagePanelCopy(mapContext.garage)}
+        {...garagePanelCopy(mapContext.garage, clock)}
         edge="garage"
         onClear={onClearContext}
       />
@@ -488,7 +505,10 @@ function PanelContents(props: ParkingContextPanelProps) {
   }
 
   if (mapContext?.type === "point") {
-    const snap = resolveParkingAtLocation(mapContext.kind, mapContext.zoneRaw, clock);
+    const snap = resolveParkingAtLocation(mapContext.kind, mapContext.zoneRaw, clock, {
+      lon: mapContext.lon,
+      lat: mapContext.lat,
+    });
     const cells = parkingModuleCells(
       snap,
       clock,
@@ -523,7 +543,10 @@ function PanelContents(props: ParkingContextPanelProps) {
 
   if (mapContext?.type === "destination") {
     const d = mapContext;
-    const snap = resolveParkingAtLocation(d.kind, d.zoneRaw, clock);
+    const snap = resolveParkingAtLocation(d.kind, d.zoneRaw, clock, {
+      lon: d.lon,
+      lat: d.lat,
+    });
     const cells = parkingModuleCells(
       snap,
       clock,
@@ -679,10 +702,16 @@ function PanelContents(props: ParkingContextPanelProps) {
   );
 }
 
-function GarageHoverModule({ garage }: { garage: GarageMarkerData }) {
+function GarageHoverModule({
+  garage,
+  clock,
+}: {
+  garage: GarageMarkerData;
+  clock?: Date;
+}) {
   return (
     <StatusModule
-      {...garagePanelCopy(garage)}
+      {...garagePanelCopy(garage, clock)}
       tone="neutral"
       edge="garage"
     />

@@ -7,6 +7,7 @@ import {
   nextPaidEnd,
   nextPaidStart,
 } from "@/lib/parking-schedule";
+import { isInEnschede } from "@/lib/enschede";
 import { isNlFullyFreeParkingDay } from "@/lib/holidays-nl";
 import {
   formatEuro,
@@ -37,10 +38,12 @@ export type ParkingSnapshot = {
   locationLabel: string;
   /** RIGHT column: what applies right now (tariff / GRATIS / VERGUNNING). */
   nowAppliesLabel: string;
+  /** True when the point is outside Enschede. No free-parking claim. */
+  outOfCity?: boolean;
 };
 
 export type StatusPanelTone = "paid" | "free" | "permit" | "neutral";
-export type StatusPanelRightMode = "rate" | "free" | "permit";
+export type StatusPanelRightMode = "rate" | "free" | "permit" | "empty";
 export type StatusPanelContext = "live" | "hover" | "selected" | "destination" | "point";
 
 export type StatusPanelColumns = {
@@ -102,28 +105,57 @@ function naturalStartLabel(target: Date, now: Date): string {
   return `${weekday} ${time}`;
 }
 
+export type ParkingLocationPoint = {
+  lon: number;
+  lat: number;
+};
+
+function outOfCitySnapshot(): ParkingSnapshot {
+  return {
+    kind: "outside",
+    zone: null,
+    isPaidNow: false,
+    hourlyEur: null,
+    headline: "BUITEN ENSCHEDE",
+    subline: "Deze app toont parkeren in Enschede",
+    nextChangeLabel: null,
+    paidStartsAt: null,
+    paidUntilAt: null,
+    changeWhenLabel: "—",
+    locationLabel: "BUITEN ENSCHEDE",
+    nowAppliesLabel: "—",
+    outOfCity: true,
+  };
+}
+
+function noPaidZoneSnapshot(): ParkingSnapshot {
+  return {
+    kind: "outside",
+    zone: null,
+    isPaidNow: false,
+    hourlyEur: null,
+    headline: "GEEN BETAALZONE",
+    subline: "Volgens gemeentelijke zonekaart",
+    nextChangeLabel: null,
+    paidStartsAt: null,
+    paidUntilAt: null,
+    changeWhenLabel: "—",
+    locationLabel: locationLabel("outside", null, null),
+    nowAppliesLabel: nowAppliesLabel("outside", false, null),
+  };
+}
+
 export function resolveParkingAtLocation(
   kind: LocationKind,
   zoneRaw: string | null,
   now = new Date(),
+  point?: ParkingLocationPoint | null,
 ): ParkingSnapshot {
   const zonedNow = amsterdamDate(now);
 
   if (kind === "outside") {
-    return {
-      kind,
-      zone: null,
-      isPaidNow: false,
-      hourlyEur: null,
-      headline: "GEEN BETAALZONE",
-      subline: "Volgens gemeentelijke zonekaart",
-      nextChangeLabel: null,
-      paidStartsAt: null,
-      paidUntilAt: null,
-      changeWhenLabel: "—",
-      locationLabel: locationLabel("outside", null, null),
-      nowAppliesLabel: nowAppliesLabel("outside", false, null),
-    };
+    if (point && !isInEnschede(point.lon, point.lat)) return outOfCitySnapshot();
+    return noPaidZoneSnapshot();
   }
 
   if (kind === "permit") {
@@ -146,20 +178,8 @@ export function resolveParkingAtLocation(
 
   const zone = normalizeZoneId(zoneRaw);
   if (!zone) {
-    return {
-      kind: "outside",
-      zone: null,
-      isPaidNow: false,
-      hourlyEur: null,
-      headline: "GEEN BETAALZONE",
-      subline: "Volgens gemeentelijke zonekaart",
-      nextChangeLabel: null,
-      paidStartsAt: null,
-      paidUntilAt: null,
-      changeWhenLabel: "—",
-      locationLabel: locationLabel("outside", null, null),
-      nowAppliesLabel: nowAppliesLabel("outside", false, null),
-    };
+    if (point && !isInEnschede(point.lon, point.lat)) return outOfCitySnapshot();
+    return noPaidZoneSnapshot();
   }
 
   if (isNlFullyFreeParkingDay(zonedNow)) {
@@ -240,6 +260,7 @@ export function formatFreeUntilPaidLabel(paidStartsAt: number, now: Date): strin
 
 function panelFact(snapshot: ParkingSnapshot, now: Date): string {
   if (snapshot.kind === "permit") return "Alleen vergunninghouders";
+  if (snapshot.outOfCity) return "Deze app toont parkeren in Enschede";
   if (snapshot.kind === "outside" || !snapshot.zone) {
     return "Volgens gemeentelijke zonekaart";
   }
@@ -255,8 +276,9 @@ export function statusPanelColumns(
   snapshot: ParkingSnapshot,
   now = new Date(),
 ): StatusPanelColumns {
-  const rightMode: StatusPanelRightMode =
-    snapshot.kind === "permit"
+  const rightMode: StatusPanelRightMode = snapshot.outOfCity
+    ? "empty"
+    : snapshot.kind === "permit"
       ? "permit"
       : snapshot.isPaidNow
         ? "rate"
@@ -308,11 +330,12 @@ export function zoneSheetDetails(
   kind: LocationKind,
   zoneRaw: string | null,
   now = new Date(),
+  point?: ParkingLocationPoint | null,
 ): {
   title: string;
   lines: string[];
 } {
-  const snap = resolveParkingAtLocation(kind, zoneRaw, now);
+  const snap = resolveParkingAtLocation(kind, zoneRaw, now, point);
   if (kind === "permit") {
     return {
       title: "Alleen vergunninghouders",
@@ -333,6 +356,12 @@ export function zoneSheetDetails(
         snap.isPaidNow ? "Nu: betaald parkeren" : "Nu: gratis parkeren",
         snap.nextChangeLabel ?? "",
       ].filter(Boolean),
+    };
+  }
+  if (snap.outOfCity) {
+    return {
+      title: "Buiten Enschede",
+      lines: ["Deze app toont parkeren in Enschede."],
     };
   }
   return {

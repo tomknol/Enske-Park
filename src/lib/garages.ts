@@ -1,4 +1,11 @@
 import { formatInTimeZone } from "date-fns-tz";
+import {
+  currentGarageHourlyEur,
+  garageTariffForId,
+  isGarageDayWindow,
+  type GarageTariff,
+} from "@/lib/garage-tariffs";
+import { formatEuro } from "@/lib/tariffs";
 
 /** A dynamic count older than this is not shown as live. */
 export const GARAGE_FRESH_MS = 5 * 60 * 1000;
@@ -124,25 +131,54 @@ export function garageFromApi(raw: unknown, now = Date.now()): GarageMarkerData 
   );
 }
 
-export function garagePanelCopy(garage: GarageMarkerData): {
+function garageTariffNotes(tariff: GarageTariff, now: Date): string[] {
+  const notes: string[] = [];
+  if (tariff.freeHours > 0) {
+    notes.push(
+      tariff.freeHours === 1
+        ? "Eerste uur gratis"
+        : `Eerste ${tariff.freeHours} uur gratis`,
+    );
+  }
+  if (tariff.weekendOnly) notes.push("Alleen za–zo");
+  if (isGarageDayWindow(now)) {
+    notes.push(`Max. € ${formatEuro(tariff.dayMaxEur)}/dag`);
+  } else {
+    notes.push(`Avond max. € ${formatEuro(tariff.nightMaxEur)}`);
+  }
+  return notes;
+}
+
+export function garagePanelCopy(
+  garage: GarageMarkerData,
+  now = new Date(),
+): {
   left: "GARAGE";
   center: string;
   right: string;
   secondary: string;
 } {
   const center = garage.shortLabel.toUpperCase();
+  const tariff = garageTariffForId(garage.id);
+  const hourlyLabel = tariff
+    ? `€ ${formatEuro(currentGarageHourlyEur(tariff, now))}/u`
+    : null;
+  const notes = tariff ? garageTariffNotes(tariff, now) : [];
+
   if (!garage.live || garage.vacant == null) {
     return {
       left: "GARAGE",
       center,
-      right: "PARKEREN",
-      secondary: "Live bezetting niet beschikbaar",
+      right: hourlyLabel ?? "PARKEREN",
+      secondary: notes.length > 0 ? notes.join(" · ") : "Live bezetting niet beschikbaar",
     };
   }
 
   const right =
     garage.vacant === 0 ? "VOL" : `${garage.vacant.toLocaleString("nl-NL")} VRIJ`;
   const parts: string[] = [];
+  if (hourlyLabel) parts.push(hourlyLabel);
+  parts.push(...notes);
   if (garage.capacity != null) {
     parts.push(`${garage.capacity.toLocaleString("nl-NL")} plaatsen`);
   }

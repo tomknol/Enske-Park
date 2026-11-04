@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fromZonedTime } from "date-fns-tz";
 import { garageMarkerText, garagePanelCopy } from "@/lib/garages";
 import {
   ENSCHEDE_GARAGES,
@@ -171,45 +172,77 @@ describe("garage marker text", () => {
 describe("garage panel copy", () => {
   it("shows free spaces and the update time when the count is live", () => {
     expect(
-      garagePanelCopy({
-        id: VAN_HEEK.id,
-        label: VAN_HEEK.label,
-        shortLabel: VAN_HEEK.shortLabel,
-        lat: VAN_HEEK.fallbackLatitude,
-        lon: VAN_HEEK.fallbackLongitude,
-        vacant: 184,
-        capacity: 1700,
-        live: true,
-        level: "plenty",
-        lastUpdated: Date.parse("2026-10-12T12:32:00Z"),
-      }),
+      garagePanelCopy(
+        {
+          id: VAN_HEEK.id,
+          label: VAN_HEEK.label,
+          shortLabel: VAN_HEEK.shortLabel,
+          lat: VAN_HEEK.fallbackLatitude,
+          lon: VAN_HEEK.fallbackLongitude,
+          vacant: 184,
+          capacity: 1700,
+          live: true,
+          level: "plenty",
+          lastUpdated: Date.parse("2026-10-12T12:32:00Z"),
+        },
+        fromZonedTime("2026-10-12T11:00:00", "Europe/Amsterdam"),
+      ),
     ).toEqual({
       left: "GARAGE",
       center: "VAN HEEK",
       right: "184 VRIJ",
-      secondary: "1.700 plaatsen · bijgewerkt 14:32",
+      secondary: "€ 3,35/u · Max. € 16,75/dag · 1.700 plaatsen · bijgewerkt 14:32",
     });
   });
 
-  it("does not present a missing count as live", () => {
+  it("shows the garage rate when occupancy is not live", () => {
     expect(
-      garagePanelCopy({
-        id: VAN_HEEK.id,
-        label: VAN_HEEK.label,
-        shortLabel: VAN_HEEK.shortLabel,
-        lat: VAN_HEEK.fallbackLatitude,
-        lon: VAN_HEEK.fallbackLongitude,
-        vacant: null,
-        capacity: 1700,
-        live: false,
-        level: "unknown",
-        lastUpdated: Number(STALE) * 1000,
-      }),
+      garagePanelCopy(
+        {
+          id: VAN_HEEK.id,
+          label: VAN_HEEK.label,
+          shortLabel: VAN_HEEK.shortLabel,
+          lat: VAN_HEEK.fallbackLatitude,
+          lon: VAN_HEEK.fallbackLongitude,
+          vacant: null,
+          capacity: 1700,
+          live: false,
+          level: "unknown",
+          lastUpdated: Number(STALE) * 1000,
+        },
+        fromZonedTime("2026-10-12T11:00:00", "Europe/Amsterdam"),
+      ),
     ).toEqual({
       left: "GARAGE",
       center: "VAN HEEK",
-      right: "PARKEREN",
-      secondary: "Live bezetting niet beschikbaar",
+      right: "€ 3,35/u",
+      secondary: "Max. € 16,75/dag",
+    });
+  });
+
+  it("uses the night rate and mentions Brouwerij free hours", () => {
+    const brouwerij = ENSCHEDE_GARAGES[5];
+    expect(
+      garagePanelCopy(
+        {
+          id: brouwerij.id,
+          label: brouwerij.label,
+          shortLabel: brouwerij.shortLabel,
+          lat: brouwerij.fallbackLatitude,
+          lon: brouwerij.fallbackLongitude,
+          vacant: null,
+          capacity: 300,
+          live: false,
+          level: "unknown",
+          lastUpdated: null,
+        },
+        fromZonedTime("2026-10-12T21:00:00", "Europe/Amsterdam"),
+      ),
+    ).toEqual({
+      left: "GARAGE",
+      center: "BROUWERIJ",
+      right: "€ 1,00/u",
+      secondary: "Eerste 2 uur gratis · Avond max. € 5,00",
     });
   });
 });

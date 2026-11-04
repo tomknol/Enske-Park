@@ -171,8 +171,14 @@ export function EnskeParkApp() {
   }, [mapContext]);
 
   const snapshot = useMemo(
-    () => resolveParkingAtLocation(userZone.kind, userZone.zoneRaw, clock ?? undefined),
-    [userZone.kind, userZone.zoneRaw, clock],
+    () =>
+      resolveParkingAtLocation(
+        userZone.kind,
+        userZone.zoneRaw,
+        clock ?? undefined,
+        position,
+      ),
+    [userZone.kind, userZone.zoneRaw, clock, position],
   );
 
   const panelPoint = useMemo(() => {

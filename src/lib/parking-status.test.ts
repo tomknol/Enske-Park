@@ -67,6 +67,33 @@ describe("status panel columns", () => {
     expect(columns.fact).not.toMatch(/Nog /);
   });
 
+  it("keeps free street parking inside Enschede but outside paid zones", () => {
+    const now = ams(2026, 10, 11, 21);
+    const snap = resolveParkingAtLocation("outside", null, now, {
+      lon: 6.9012,
+      lat: 52.2169,
+    });
+    const columns = statusPanelColumns(snap, now);
+    expect(columns.center).toBe("GEEN BETAALZONE");
+    expect(columns.right).toBe("GRATIS");
+    expect(columns.rightMode).toBe("free");
+  });
+
+  it("does not call parking free when the point is outside Enschede", () => {
+    const now = ams(2026, 10, 11, 21);
+    const snap = resolveParkingAtLocation("outside", null, now, {
+      lon: 4.89,
+      lat: 52.37,
+    });
+    const columns = statusPanelColumns(snap, now);
+    expect(columns.left).toBe("—");
+    expect(columns.center).toBe("BUITEN ENSCHEDE");
+    expect(columns.right).toBe("—");
+    expect(columns.rightMode).toBe("empty");
+    expect(columns.fact).toBe("Deze app toont parkeren in Enschede");
+    expect(snap.outOfCity).toBe(true);
+  });
+
   it("uses weekday rates and paid-until times during paid hours", () => {
     const now = ams(2026, 3, 11, 15);
     const one = statusPanelColumns(resolveParkingAtLocation("paid", "1", now), now);
