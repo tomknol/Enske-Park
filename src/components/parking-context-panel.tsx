@@ -1,22 +1,16 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { ParkingEstimator } from "@/components/parking-estimator";
-import type { DurationRestriction } from "@/lib/duration-restrictions";
+import { StreetSummary, GarageSummary } from "@/components/parking-summary";
 import type { LocationKind, ParkingSnapshot, StatusPanelContext } from "@/lib/parking-status";
-import {
-  composePanelSecondary,
-  formatGeneralPaidHours,
-  resolveParkingAtLocation,
-  statusPanelColumns,
-} from "@/lib/parking-status";
+import { resolveParkingAtLocation } from "@/lib/parking-status";
 import {
   hoverReplacesContext,
   type HoveredMapFeature,
   type MapPanelContext,
 } from "@/lib/panel-context";
-import { garagePanelCopy, type GarageMarkerData } from "@/lib/garages";
 import {
   getStadserfAccessPoint,
   stadserfAccessDirectionLabel,
@@ -37,7 +31,6 @@ import { hoverMotionId, panelMotionKey } from "@/lib/panel-motion";
 type ParkingContextPanelProps = {
   snapshot: ParkingSnapshot;
   locationKind: LocationKind | "outside";
-  zoneRaw: string | null;
   nearBoundary: boolean;
   zonesLoading: boolean;
   zonesError: boolean;
@@ -45,21 +38,19 @@ type ParkingContextPanelProps = {
   geoDenied: boolean;
   geoUnavailableMessage: string | null;
   onRetryGeo: () => void;
+  onRetryZones: () => void;
   germanHoliday: boolean;
   busyUpgrade: boolean;
   mapContext: MapPanelContext | null;
   hoveredZone: HoveredMapFeature | null;
   userInStadserf: boolean;
-  durationRestriction: DurationRestriction | null;
-  estimatorOpen: boolean;
-  onEstimatorOpenChange: (open: boolean) => void;
   onClearContext: () => void;
   clock?: Date;
   panelLon: number | null;
   panelLat: number | null;
 };
 
-type PanelTone = "paid" | "free" | "permit" | "neutral" | "loading" | "stadserf";
+type PanelTone = "paid" | "free" | "permit" | "neutral" | "stadserf";
 
 type PanelEdge = "free" | "premium" | "paid" | "permit" | "stadserf" | "garage" | "neutral";
 
@@ -69,20 +60,9 @@ type ModuleCells = {
   right: string;
   rightMode?: "rate" | "free" | "permit" | "access" | "exemption" | "empty";
   secondary: string;
-  schedule?: string | null;
-  accent?: string | null;
   tone?: PanelTone;
   edge?: PanelEdge;
-  loading?: boolean;
-  rateTappable?: boolean;
 };
-
-function edgeForSnapshot(snapshot: ParkingSnapshot): PanelEdge {
-  if (snapshot.kind === "permit") return "permit";
-  if (snapshot.zone === "1" || snapshot.zone === "1B") return "premium";
-  if (snapshot.zone) return "paid";
-  return "free";
-}
 
 function edgeFromTone(tone: PanelTone): PanelEdge {
   if (tone === "stadserf") return "stadserf";
@@ -105,37 +85,6 @@ function extraNotes(
   return extras;
 }
 
-function parkingModuleCells(
-  snapshot: ParkingSnapshot,
-  now: Date | undefined,
-  context: StatusPanelContext,
-  nearBoundary: boolean,
-  germanHoliday: boolean,
-  busyUpgrade: boolean,
-  durationRestriction: DurationRestriction | null,
-): ModuleCells {
-  const columns = statusPanelColumns(snapshot, now);
-  return {
-    left: columns.left,
-    center: columns.center,
-    right: columns.right,
-    rightMode: columns.rightMode,
-    secondary: composePanelSecondary({
-      context,
-      fact: columns.fact,
-      extras: extraNotes(context, nearBoundary, germanHoliday, busyUpgrade),
-    }),
-    schedule:
-      snapshot.kind === "paid" && snapshot.zone
-        ? formatGeneralPaidHours(snapshot.zone)
-        : null,
-    accent: durationRestriction?.label ?? null,
-    tone: columns.tone,
-    edge: edgeForSnapshot(snapshot),
-    rateTappable: columns.rateTappable,
-  };
-}
-
 function priceCellClass(
   mode: "rate" | "free" | "permit" | "access" | "exemption" | "empty",
 ): string {
@@ -154,28 +103,21 @@ function StatusModule({
   right,
   rightMode = "rate",
   secondary,
-  schedule,
-  accent,
   tone = "neutral",
   edge,
-  loading = false,
-  rateTappable = false,
   onClear,
-  onRateClick,
   children,
 }: ModuleCells & {
   onClear?: () => void;
-  onRateClick?: () => void;
   children?: ReactNode;
 }) {
   return (
     <div
       data-tone={tone}
       data-edge={edge ?? edgeFromTone(tone)}
-      data-loading={loading ? "true" : undefined}
     >
       {onClear && <PanelClose onClear={onClear} />}
-      <div className="park-module-row">
+      <div className="park-module-row" aria-live={edge === "garage" ? "polite" : undefined} aria-atomic="true">
         <div className="park-module-col park-module-col--left">
           <span className="park-module-time tabular-nums">{left}</span>
         </div>
@@ -183,18 +125,10 @@ function StatusModule({
           <span className="park-module-zone">{center}</span>
         </div>
         <div className="park-module-col park-module-col--right">
-          {rateTappable && onRateClick ? (
-            <button type="button" className={priceCellClass(rightMode)} onClick={onRateClick}>
-              {right}
-            </button>
-          ) : (
-            <span className={priceCellClass(rightMode)}>{right}</span>
-          )}
+          <span className={priceCellClass(rightMode)}>{right}</span>
         </div>
       </div>
-      {accent && <p className="park-module-accent">{accent}</p>}
       <p className="park-module-secondary">{secondary}</p>
-      {schedule ? <p className="park-module-schedule">{schedule}</p> : null}
       {children}
     </div>
   );
@@ -203,7 +137,7 @@ function StatusModule({
 function panelSignature(props: ParkingContextPanelProps): string {
   const clock = props.clock ?? new Date();
   const accessOpen = isStadserfAccessOpen(clock);
-  if (props.zonesError) {
+  if (props.zonesError && !props.mapContext && !props.hoveredZone) {
     return panelMotionKey({
       error: true,
       hover: null,
@@ -367,7 +301,7 @@ function PanelCrossfade({
   return (
     <div className="park-panel-content">
       {outgoing ? (
-        <div className="park-panel-layer is-out" key={outgoing.key}>
+        <div className="park-panel-layer is-out" key={outgoing.key} inert aria-hidden>
           {outgoing.node}
         </div>
       ) : null}
@@ -378,21 +312,15 @@ function PanelCrossfade({
   );
 }
 
-function PanelExpand({ open, children }: { open: boolean; children: ReactNode }) {
-  return (
-    <div className={open ? "park-expand is-open" : "park-expand"} inert={open ? undefined : true}>
-      <div className="park-expand-clip">{children}</div>
-    </div>
-  );
-}
-
 export function ParkingContextPanel(props: ParkingContextPanelProps) {
   const { ref, height, canAnimate } = useIslandHeight();
 
   return (
     <div
+      role="region"
+      aria-label="Parkeerstatus"
       className={`park-panel park-panel--island pointer-events-auto${canAnimate ? " is-ready" : ""}`}
-      style={canAnimate && height != null ? { height } : undefined}
+      style={canAnimate && height != null ? { height: height + 2 } : undefined}
     >
       <div ref={ref} className="park-panel-inner">
         <PanelCrossfade signature={panelSignature(props)}>
@@ -404,6 +332,7 @@ export function ParkingContextPanel(props: ParkingContextPanelProps) {
 }
 
 function PanelContents(props: ParkingContextPanelProps) {
+  const [showGeoHelp, setShowGeoHelp] = useState(false);
   const {
     snapshot,
     nearBoundary,
@@ -418,30 +347,17 @@ function PanelContents(props: ParkingContextPanelProps) {
     mapContext,
     hoveredZone,
     userInStadserf,
-    durationRestriction,
-    estimatorOpen,
-    onEstimatorOpenChange,
     onClearContext,
     clock,
     panelLon,
     panelLat,
   } = props;
 
-  if (zonesError) {
-    return (
-      <StatusModule
-        left="—"
-        center="DATA"
-        right="—"
-        secondary="Parkeerdata tijdelijk niet beschikbaar"
-        tone="neutral"
-      />
-    );
-  }
-
-  if (hoverReplacesContext(hoveredZone, mapContext)) {
+  if (hoverReplacesContext(hoveredZone, mapContext) &&
+      (!(zonesLoading || zonesError) || hoveredZone.kind === "garage" ||
+        hoveredZone.kind === "stadserf" || hoveredZone.kind === "stadserf-access")) {
     if (hoveredZone.kind === "garage") {
-      return <GarageHoverModule garage={hoveredZone.garage} clock={clock} />;
+      return <GarageSummary garage={hoveredZone.garage} clock={clock} preview />;
     }
     if (hoveredZone.kind === "stadserf-access") {
       const access = getStadserfAccessPoint(hoveredZone.id);
@@ -451,29 +367,18 @@ function PanelContents(props: ParkingContextPanelProps) {
     if (hoveredZone.kind === "stadserf") {
       return <StadserfModule clock={clock} />;
     }
-    if (hoveredZone.kind === "outside") {
-      const snap = resolveParkingAtLocation("outside", null, clock);
-      const cells = parkingModuleCells(snap, clock, "hover", false, germanHoliday, busyUpgrade, null);
-      return <StatusModule {...cells} />;
-    }
-    const snap = resolveParkingAtLocation(hoveredZone.kind, hoveredZone.zoneRaw, clock);
-    const cells = parkingModuleCells(
-      snap,
-      clock,
-      "hover",
-      false,
-      germanHoliday,
-      busyUpgrade,
-      null,
+    const snap = resolveParkingAtLocation(
+      hoveredZone.kind, hoveredZone.kind === "outside" ? null : hoveredZone.zoneRaw, clock,
     );
-    return <StatusModule {...cells} />;
+    return <StreetSummary snapshot={snap} clock={clock} location="Op de kaart"
+      notes={extraNotes("hover", false, germanHoliday, busyUpgrade)} />;
   }
 
   if (mapContext?.type === "info") {
     return (
       <div data-tone="neutral">
         <PanelClose onClear={onClearContext} />
-        <img
+        <Image
           src="/icon.png"
           alt=""
           width={64}
@@ -488,7 +393,8 @@ function PanelContents(props: ParkingContextPanelProps) {
         <p className="park-info-body">
           Je locatie blijft op dit toestel. Zones komen van de gemeente Enschede,
           garagebezetting van RDW / Nationaal Parkeerregister, de kaart van
-          OpenStreetMap.
+          OpenStreetMap. Bij het zoeken naar een adres gaat je zoekopdracht naar Nominatim.
+          Bij het openen van een route krijgt de gekozen kaartendienst de bestemming.
         </p>
       </div>
     );
@@ -496,86 +402,10 @@ function PanelContents(props: ParkingContextPanelProps) {
 
   if (mapContext?.type === "garage") {
     return (
-      <StatusModule
-        {...garagePanelCopy(mapContext.garage, clock)}
-        edge="garage"
-        onClear={onClearContext}
-      />
-    );
-  }
-
-  if (mapContext?.type === "point") {
-    const snap = resolveParkingAtLocation(mapContext.kind, mapContext.zoneRaw, clock, {
-      lon: mapContext.lon,
-      lat: mapContext.lat,
-    });
-    const cells = parkingModuleCells(
-      snap,
-      clock,
-      "point",
-      false,
-      germanHoliday,
-      busyUpgrade,
-      mapContext.kind === "outside" ? null : durationRestriction,
-    );
-    return (
-      <StatusModule
-        {...cells}
-        onClear={onClearContext}
-        onRateClick={
-          cells.rateTappable ? () => onEstimatorOpenChange(true) : undefined
-        }
-      >
-        {snap.zone && clock ? (
-          <PanelExpand open={estimatorOpen}>
-            <ParkingEstimator
-              zone={snap.zone}
-              lon={panelLon}
-              lat={panelLat}
-              clock={clock}
-              onClose={() => onEstimatorOpenChange(false)}
-            />
-          </PanelExpand>
-        ) : null}
-      </StatusModule>
-    );
-  }
-
-  if (mapContext?.type === "destination") {
-    const d = mapContext;
-    const snap = resolveParkingAtLocation(d.kind, d.zoneRaw, clock, {
-      lon: d.lon,
-      lat: d.lat,
-    });
-    const cells = parkingModuleCells(
-      snap,
-      clock,
-      "destination",
-      false,
-      germanHoliday,
-      busyUpgrade,
-      durationRestriction,
-    );
-    return (
-      <StatusModule
-        {...cells}
-        onClear={onClearContext}
-        onRateClick={
-          cells.rateTappable ? () => onEstimatorOpenChange(true) : undefined
-        }
-      >
-        {snap.zone && clock ? (
-          <PanelExpand open={estimatorOpen}>
-            <ParkingEstimator
-              zone={snap.zone}
-              lon={panelLon}
-              lat={panelLat}
-              clock={clock}
-              onClose={() => onEstimatorOpenChange(false)}
-            />
-          </PanelExpand>
-        ) : null}
-      </StatusModule>
+      <>
+        <PanelClose onClear={onClearContext} />
+        <GarageSummary garage={mapContext.garage} clock={clock} />
+      </>
     );
   }
 
@@ -602,119 +432,66 @@ function PanelContents(props: ParkingContextPanelProps) {
     );
   }
 
-  if (mapContext?.type === "zone") {
-    const snap = resolveParkingAtLocation(mapContext.kind, mapContext.zoneRaw, clock);
-    const cells = parkingModuleCells(
-      snap,
-      clock,
-      "selected",
-      false,
-      germanHoliday,
-      busyUpgrade,
-      durationRestriction,
-    );
-    return (
-      <StatusModule
-        {...cells}
-        onClear={onClearContext}
-        onRateClick={
-          cells.rateTappable ? () => onEstimatorOpenChange(true) : undefined
-        }
-      >
-        {snap.zone && clock ? (
-          <PanelExpand open={estimatorOpen}>
-            <ParkingEstimator
-              zone={snap.zone}
-              lon={panelLon}
-              lat={panelLat}
-              clock={clock}
-              onClose={() => onEstimatorOpenChange(false)}
-            />
-          </PanelExpand>
-        ) : null}
-      </StatusModule>
-    );
-  }
-
-  if (userInStadserf && !geoDenied && !geoUnavailableMessage) {
+  const selected = mapContext && mapContext.type !== "live" ? mapContext : null;
+  if (!selected && userInStadserf && !geoDenied && !geoUnavailableMessage) {
     return <StadserfModule clock={clock} />;
   }
 
-  if (geoDenied || geoUnavailableMessage) {
+  if (zonesError || zonesLoading || (!selected && (geoPending || geoDenied || geoUnavailableMessage))) {
+    const waiting = zonesLoading || geoPending;
     return (
-      <StatusModule
-        left="—"
-        center="LOCATIE"
-        right="—"
-        secondary={
-          geoDenied
-            ? "Sta locatie toe voor je parkeerstatus"
-            : (geoUnavailableMessage ?? "Locatie niet beschikbaar")
-        }
-      >
-        <button type="button" className="park-panel-action mt-2" onClick={onRetryGeo}>
-          Opnieuw proberen
-        </button>
-      </StatusModule>
+      <div className="park-welcome" data-tone="neutral" data-edge="neutral">
+        {selected && <PanelClose onClear={onClearContext} />}
+        <Image src="/icon.png" alt="" width={40} height={40} />
+        <div role="status">
+          <h2>{zonesError ? "Parkeerzones niet geladen" : "Parkeren in Enschede"}</h2>
+          <p>
+            {zonesError ? "Garages blijven beschikbaar."
+              : zonesLoading ? "Parkeerzones laden…"
+              : waiting ? "Locatie bepalen…"
+              : geoDenied && showGeoHelp ? "Sta locatie toe in je browser en probeer opnieuw."
+              : "Kies een zone of zoek op adres."}
+          </p>
+        </div>
+        {zonesError ? (
+          <button type="button" className="park-panel-action" onClick={props.onRetryZones}>
+            Opnieuw laden
+          </button>
+        ) : !waiting ? (
+          <button
+            type="button"
+            className="park-panel-action"
+            onClick={() => {
+              setShowGeoHelp(true);
+              onRetryGeo();
+            }}
+          >
+            {geoDenied && showGeoHelp ? "Opnieuw" : "Mijn locatie"}
+          </button>
+        ) : null}
+      </div>
     );
   }
 
-  if (geoPending || zonesLoading) {
-    return (
-      <StatusModule
-        left="…"
-        center="—"
-        right="…"
-        secondary="Locatie bepalen…"
-        tone="loading"
-        loading
+  const point = panelLon != null && panelLat != null ? { lon: panelLon, lat: panelLat } : null;
+  const current = selected
+    ? resolveParkingAtLocation(selected.kind, selected.zoneRaw, clock, point)
+    : snapshot;
+  const location = selected?.type === "destination" ? selected.label
+    : !selected ? "Je locatie"
+    : selected.kind === "paid" ? "Straatparkeren" : "Gekozen locatie";
+  return (
+    <>
+      {selected && <PanelClose onClear={onClearContext} />}
+      <StreetSummary
+        key={location}
+        snapshot={current}
+        clock={clock}
+        location={location}
+        point={selected ? point : null}
+        notes={extraNotes(selected ? "selected" : "live", nearBoundary, germanHoliday, busyUpgrade)}
       />
-    );
-  }
-
-  const cells = parkingModuleCells(
-    snapshot,
-    clock,
-    "live",
-    nearBoundary,
-    germanHoliday,
-    busyUpgrade,
-    durationRestriction,
-  );
-
-  return (
-    <StatusModule
-      {...cells}
-      onRateClick={cells.rateTappable ? () => onEstimatorOpenChange(true) : undefined}
-    >
-      {snapshot.zone && clock ? (
-        <PanelExpand open={estimatorOpen}>
-          <ParkingEstimator
-            zone={snapshot.zone}
-            lon={panelLon}
-            lat={panelLat}
-            clock={clock}
-            onClose={() => onEstimatorOpenChange(false)}
-          />
-        </PanelExpand>
-      ) : null}
-    </StatusModule>
-  );
-}
-
-function GarageHoverModule({
-  garage,
-  clock,
-}: {
-  garage: GarageMarkerData;
-  clock?: Date;
-}) {
-  return (
-    <StatusModule
-      {...garagePanelCopy(garage, clock)}
-      tone="neutral"
-      edge="garage"
-    />
+    </>
   );
 }
 
@@ -777,20 +554,20 @@ function StadserfModule({
   showDetails?: boolean;
 }) {
   const status = resolveStadserfStatus(clock ?? new Date());
-  const details = showDetails ? stadserfSelectedDetails() : null;
+  const details = showDetails ? stadserfSelectedDetails(clock) : null;
   return (
     <StatusModule
       left={status.left}
       center={status.center}
       right={status.right}
       rightMode={status.rightMode}
-      secondary={status.fact}
+      secondary={details && !status.accessOpen ? details.title : status.fact}
       tone={status.tone}
       onClear={onClear}
     >
       {details && (
         <div className="park-stadserf-details">
-          <p className="park-stadserf-title">{details.title}</p>
+          {status.accessOpen && <p className="park-stadserf-title">{details.title}</p>}
           <ul className="park-stadserf-list">
             {details.lines.map((line) => (
               <li key={line}>{line}</li>
@@ -815,7 +592,7 @@ function PanelClose({ onClear }: { onClear: () => void }) {
     <button
       type="button"
       className="park-panel-close"
-      aria-label="Terug naar mijn locatie"
+      aria-label="Selectie sluiten"
       onClick={onClear}
     >
       <X className="h-4 w-4" strokeWidth={2} aria-hidden />

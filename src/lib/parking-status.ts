@@ -3,12 +3,13 @@ import { nl } from "date-fns/locale";
 import {
   amsterdamDate,
   formatClockTime,
+  fromAmsterdamDate,
   isWithinPaidWindow,
   nextPaidEnd,
   nextPaidStart,
 } from "@/lib/parking-schedule";
 import { isInEnschede } from "@/lib/enschede";
-import { isNlFullyFreeParkingDay } from "@/lib/holidays-nl";
+import { streetRuleFor } from "@/lib/duration-restrictions";
 import {
   formatEuro,
   formatZoneLabel,
@@ -40,6 +41,7 @@ export type ParkingSnapshot = {
   nowAppliesLabel: string;
   /** True when the point is outside Enschede. No free-parking claim. */
   outOfCity?: boolean;
+  streetRuleLabel?: string;
 };
 
 export type StatusPanelTone = "paid" | "free" | "permit" | "neutral";
@@ -66,7 +68,7 @@ function locationLabel(
   if (kind === "permit") {
     const raw = zoneRaw?.trim();
     if (!raw) return "VERGUNNING";
-    return raw.length <= 6 ? raw.toUpperCase() : `ZONE ${raw.toUpperCase()}`;
+    return raw.toUpperCase();
   }
   return "GEEN BETAALZONE";
 }
@@ -179,31 +181,26 @@ export function resolveParkingAtLocation(
   const zone = normalizeZoneId(zoneRaw);
   if (!zone) {
     if (point && !isInEnschede(point.lon, point.lat)) return outOfCitySnapshot();
-    return noPaidZoneSnapshot();
-  }
-
-  if (isNlFullyFreeParkingDay(zonedNow)) {
-    const next = nextPaidStart(zone, zonedNow);
-    const fromLabel = naturalStartLabel(next, zonedNow);
-    const rate = hourlyRateEur(zone);
     return {
       kind: "paid",
-      zone,
+      zone: null,
       isPaidNow: false,
-      hourlyEur: rate,
-      headline: "NU GRATIS",
-      subline: `${formatZoneLabel(zone)} · betaald parkeren vanaf ${fromLabel}`,
-      nextChangeLabel: `Betaald vanaf ${fromLabel}`,
-      paidStartsAt: next.getTime(),
+      hourlyEur: null,
+      headline: "TARIEF ONBEKEND",
+      subline: "Controleer borden",
+      nextChangeLabel: null,
+      paidStartsAt: null,
       paidUntilAt: null,
-      changeWhenLabel: `vanaf ${fromLabel}`,
-      locationLabel: locationLabel("paid", zone, zoneRaw),
-      nowAppliesLabel: nowAppliesLabel("paid", false, rate),
+      changeWhenLabel: "—",
+      locationLabel: "TARIEF ONBEKEND",
+      nowAppliesLabel: "—",
     };
   }
 
   const paidNow = isWithinPaidWindow(zone, zonedNow);
-  const rate = hourlyRateEur(zone);
+  const year = zonedNow.getFullYear();
+  const rate = hourlyRateEur(zone, year);
+  const streetRuleLabel = streetRuleFor(zone, year, point?.lon, point?.lat)?.label;
 
   if (paidNow) {
     const end = nextPaidEnd(zone, zonedNow);
@@ -213,11 +210,12 @@ export function resolveParkingAtLocation(
       zone,
       isPaidNow: true,
       hourlyEur: rate,
+      streetRuleLabel,
       headline: `€ ${formatEuro(rate)} / uur`,
       subline: `${formatZoneLabel(zone)} · betaald tot ${until}`,
       nextChangeLabel: `Gratis vanaf ${until}`,
       paidStartsAt: null,
-      paidUntilAt: end.getTime(),
+      paidUntilAt: fromAmsterdamDate(end).getTime(),
       changeWhenLabel: `tot ${until}`,
       locationLabel: locationLabel("paid", zone, zoneRaw),
       nowAppliesLabel: nowAppliesLabel("paid", true, rate),
@@ -231,10 +229,11 @@ export function resolveParkingAtLocation(
     zone,
     isPaidNow: false,
     hourlyEur: rate,
+    streetRuleLabel,
     headline: "NU GRATIS",
     subline: `${formatZoneLabel(zone)} · betaald parkeren vanaf ${fromLabel}`,
     nextChangeLabel: `Betaald vanaf ${fromLabel}`,
-    paidStartsAt: next.getTime(),
+    paidStartsAt: fromAmsterdamDate(next).getTime(),
     paidUntilAt: null,
     changeWhenLabel: `vanaf ${fromLabel}`,
     locationLabel: locationLabel("paid", zone, zoneRaw),
@@ -261,9 +260,7 @@ export function formatFreeUntilPaidLabel(paidStartsAt: number, now: Date): strin
 function panelFact(snapshot: ParkingSnapshot, now: Date): string {
   if (snapshot.kind === "permit") return "Alleen vergunninghouders";
   if (snapshot.outOfCity) return "Deze app toont parkeren in Enschede";
-  if (snapshot.kind === "outside" || !snapshot.zone) {
-    return "Volgens gemeentelijke zonekaart";
-  }
+  if (snapshot.kind === "outside" || !snapshot.zone) return snapshot.subline;
   if (snapshot.isPaidNow) return "Betaald parkeren";
   if (snapshot.paidStartsAt != null) {
     return formatFreeUntilPaidLabel(snapshot.paidStartsAt, now);
@@ -276,7 +273,7 @@ export function statusPanelColumns(
   snapshot: ParkingSnapshot,
   now = new Date(),
 ): StatusPanelColumns {
-  const rightMode: StatusPanelRightMode = snapshot.outOfCity
+  const rightMode: StatusPanelRightMode = snapshot.outOfCity || (snapshot.kind === "paid" && !snapshot.zone)
     ? "empty"
     : snapshot.kind === "permit"
       ? "permit"
@@ -345,12 +342,16 @@ export function zoneSheetDetails(
       ].filter(Boolean),
     };
   }
-  if (snap.zone) {
+  if (snap.kind === "paid" && !snap.zone) {
+    return { title: "Tarief onbekend", lines: [snap.subline] };
+  }
+  if (snap.zone && snap.hourlyEur != null) {
     const schedule = paidScheduleForZone(snap.zone);
     return {
       title: formatZoneLabel(snap.zone),
       lines: [
-        `Tarief: € ${formatEuro(hourlyRateEur(snap.zone))} per uur`,
+        `Tarief: € ${formatEuro(snap.hourlyEur)} per uur`,
+        snap.streetRuleLabel ?? "",
         `Ma–za: ${formatClockTime(schedule.weekday.startHour, schedule.weekday.startMinute)}–${formatClockTime(schedule.weekday.endHour, schedule.weekday.endMinute)}`,
         `Zo: ${formatClockTime(schedule.sunday.startHour, schedule.sunday.startMinute)}–${formatClockTime(schedule.sunday.endHour, schedule.sunday.endMinute)}`,
         snap.isPaidNow ? "Nu: betaald parkeren" : "Nu: gratis parkeren",

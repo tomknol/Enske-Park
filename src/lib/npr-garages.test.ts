@@ -216,7 +216,7 @@ describe("garage panel copy", () => {
       left: "GARAGE",
       center: "VAN HEEK",
       right: "€ 3,35/u",
-      secondary: "Max. € 16,75/dag",
+      secondary: "Max. € 16,75/dag · Bezetting onbekend",
     });
   });
 
@@ -242,7 +242,7 @@ describe("garage panel copy", () => {
       left: "GARAGE",
       center: "BROUWERIJ",
       right: "€ 1,00/u",
-      secondary: "Eerste 2 uur gratis · Avond max. € 5,00",
+      secondary: "Eerste 2 uur gratis · Avond max. € 5,00 · Bezetting onbekend",
     });
   });
 });

@@ -1,57 +1,50 @@
 import booleanPointInPolygon from "@turf/boolean-point-in-polygon";
 import { point } from "@turf/helpers";
-import type { FeatureCollection, Polygon, MultiPolygon } from "geojson";
 import { durationRestrictionsData as restrictions } from "@/data/duration-restrictions-data";
+import { formatEuro, progressiveTariff, type PaidZoneId } from "@/lib/tariffs";
 
 export type DurationRestrictionProps = {
   id: string;
   name: string;
+  zone: PaidZoneId;
   maxMinutes: number;
+  progressiveFromYear: number;
   source?: string;
   sourceUrl?: string;
+  progressiveSourceUrl?: string;
   geometryNote?: string;
+  geometryUrl?: string;
 };
 
-export type DurationRestriction = {
-  id: string;
-  name: string;
-  maxMinutes: number;
-  label: string;
-};
-
-export type DurationRestrictionCollection = FeatureCollection<
-  Polygon | MultiPolygon,
-  DurationRestrictionProps
->;
-
-export const DURATION_RESTRICTIONS =
-  restrictions as DurationRestrictionCollection;
-
-export function formatMaxDurationLabel(maxMinutes: number): string {
-  if (maxMinutes === 30) return "MAX. 30 MIN.";
-  if (maxMinutes % 60 === 0) {
-    const hours = maxMinutes / 60;
-    return hours === 1 ? "MAX. 1 UUR" : `MAX. ${hours} UUR`;
+/** Street-specific terms only apply inside a mapped polygon in the correct zone. */
+export function streetRuleFor(
+  zone: PaidZoneId,
+  year: number,
+  lon?: number | null,
+  lat?: number | null,
+) {
+  const pt = lon != null && lat != null ? point([lon, lat]) : null;
+  const street = pt && restrictions.features.find(
+    (feature) => feature.properties.zone === zone && booleanPointInPolygon(pt, feature),
+  )?.properties;
+  if (street && year < street.progressiveFromYear) {
+    return {
+      kind: "registration" as const,
+      maxMinutes: street.maxMinutes,
+      label: `${street.maxMinutes} min per aanmelding`,
+    };
   }
-  return `MAX. ${maxMinutes} MIN.`;
-}
 
-export function findDurationRestriction(
-  lon: number,
-  lat: number,
-  collection: DurationRestrictionCollection = DURATION_RESTRICTIONS,
-): DurationRestriction | null {
-  const pt = point([lon, lat]);
-  for (const f of collection.features) {
-    if (booleanPointInPolygon(pt, f)) {
-      const maxMinutes = f.properties.maxMinutes;
-      return {
-        id: f.properties.id,
-        name: f.properties.name,
-        maxMinutes,
-        label: formatMaxDurationLabel(maxMinutes),
-      };
-    }
-  }
-  return null;
+  const tariff = progressiveTariff(zone, year);
+  if (!tariff) return null;
+
+  // Other progressive streets lack verified geometry. Show only a caveat there.
+  return {
+    kind: "progressive" as const,
+    mapped: Boolean(street),
+    ...tariff,
+    label: street
+      ? `Na ${tariff.afterMinutes / 60} uur € ${formatEuro(tariff.hourlyEur)}/u`
+      : undefined,
+  };
 }

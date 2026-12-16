@@ -292,7 +292,7 @@ export function enrichZoneCollections(zones: ZoneCollections): {
     features: collection.features.map((f, index) => {
       const zoneRaw = f.properties?.ZONE ?? null;
       const stateId = String(
-        f.properties?.GEBIED_COD ?? f.id ?? `${sourceId}-${index}`,
+        f.id ?? f.properties?.GEBIED_COD ?? `${sourceId}-${index}`,
       );
       stateTargets.push({
         sourceId,

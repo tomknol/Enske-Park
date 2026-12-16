@@ -1,4 +1,4 @@
-import type { GarageMarkerData } from "@/lib/garages";
+import { clearGarageLive, type GarageMarkerData } from "@/lib/garages";
 import { zoneCollectionKey } from "@/lib/zone-labels";
 
 /** Single map/panel focus — only one contextual mode besides transient desktop hover. */
@@ -37,6 +37,16 @@ export type HoveredMapFeature =
   | { kind: "stadserf" }
   | { kind: "garage"; garage: GarageMarkerData }
   | { kind: "stadserf-access"; id: string };
+
+/** A click or hover identifies the garage. Its count always comes from the map's current data. */
+export function withCurrentGarage<T extends MapPanelContext | HoveredMapFeature | null>(
+  focus: T,
+  garages: readonly GarageMarkerData[],
+): T {
+  if (!focus || !("garage" in focus)) return focus;
+  const garage = garages.find((item) => item.id === focus.garage.id);
+  return { ...focus, garage: garage ?? clearGarageLive(focus.garage) };
+}
 
 export function isLiveContext(ctx: MapPanelContext | null): boolean {
   return ctx == null || ctx.type === "live";

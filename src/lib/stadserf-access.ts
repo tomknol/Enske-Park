@@ -22,7 +22,7 @@ export const STADSERF_ACCESS_FILL_LAYER = "stadserf-access-fill";
 export const STADSERF_ACCESS_ICON_LAYER = "stadserf-access-icon";
 export const STADSERF_ACCESS_LABEL_LAYER = "stadserf-access-label";
 
-/** Street names appear only when zoomed in. The marker itself stays visible. */
+/** Show street names after the individual access markers appear. */
 export const STADSERF_ACCESS_LABEL_MIN_ZOOM = 16.25;
 
 export const STADSERF_ACCESS_ICON = {

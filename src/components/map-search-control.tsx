@@ -1,7 +1,8 @@
 "use client";
 
-import { Search, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { MapPin, Search, X } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { garagePanelCopy, garageSearchNote, type GarageMarkerData } from "@/lib/garages";
 
 export type GeocodeResult = {
   label: string;
@@ -14,60 +15,22 @@ type MapSearchControlProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: (result: GeocodeResult) => void;
+  garages: readonly GarageMarkerData[];
+  clock?: Date;
+  onGarageSelect: (garage: GarageMarkerData) => void;
 };
 
-export function MapSearchControl({ open, onOpenChange, onSelect }: MapSearchControlProps) {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<GeocodeResult[]>([]);
-  const [loading, setLoading] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const closeSearch = useCallback(() => {
-    setQuery("");
-    setResults([]);
-    onOpenChange(false);
-  }, [onOpenChange]);
-
-  useEffect(() => {
-    if (!open) return;
-    const t = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => window.clearTimeout(t);
-  }, [open]);
-
-  const search = useCallback(async (q: string) => {
-    if (q.trim().length < 2) {
-      setResults([]);
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/geocode?q=${encodeURIComponent(q.trim())}`);
-      const data = await res.json();
-      setResults(data.results ?? []);
-    } catch {
-      setResults([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const id = window.setTimeout(() => void search(query), 280);
-    return () => window.clearTimeout(id);
-  }, [query, open, search]);
+export function MapSearchControl({ open, onOpenChange, ...props }: MapSearchControlProps) {
+  const trigger = useRef<HTMLButtonElement>(null);
 
   if (!open) {
     return (
       <button
+        ref={trigger}
         type="button"
         className="map-float-btn"
         aria-label="Zoek adres in Enschede"
-        onClick={() => {
-          setQuery("");
-          setResults([]);
-          onOpenChange(true);
-        }}
+        onClick={() => onOpenChange(true)}
       >
         <Search className="h-[1.125rem] w-[1.125rem]" strokeWidth={2} aria-hidden />
       </button>
@@ -75,58 +38,182 @@ export function MapSearchControl({ open, onOpenChange, onSelect }: MapSearchCont
   }
 
   return (
-    <div
-      className="map-search pointer-events-auto"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        closeSearch();
+    <SearchPanel
+      {...props}
+      onClose={() => {
+        onOpenChange(false);
+        requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
       }}
-    >
-      <div className="map-search-bar">
-        <Search className="map-search-icon h-4 w-4 shrink-0 opacity-50" aria-hidden />
+    />
+  );
+}
+
+type SearchPanelProps = Omit<MapSearchControlProps, "open" | "onOpenChange"> & {
+  onClose: () => void;
+};
+
+function SearchPanel({ garages, clock, onGarageSelect, onSelect, onClose }: SearchPanelProps) {
+  const [query, setQuery] = useState("");
+  const [addresses, setAddresses] = useState<GeocodeResult[] | null>(null);
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+
+  useEffect(() => {
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+    };
+  }, []);
+
+  const term = query.trim().replace(/\s+/g, " ").toLowerCase();
+  const matches = garages.filter((garage) =>
+    [garage.shortLabel, garage.label].some((name) => name.toLowerCase().includes(term)),
+  );
+
+  // Only an explicit submission may contact the address service.
+  async function searchAddress() {
+    if (pending.current) return;
+    if (term.length < 2 || !/[\p{L}\p{N}]/u.test(term)) {
+      setMessage("Vul minimaal 2 tekens van een adres in.");
+      return;
+    }
+    if (addresses !== null) {
+      if (addresses.length) list.current?.querySelector("button")?.focus();
+      return;
+    }
+    const controller = new AbortController();
+    pending.current = controller;
+    setLoading(true);
+    setMessage("Adres zoeken…");
+    try {
+      const params = new URLSearchParams({ q: query.trim() });
+      const response = await fetch(`/api/geocode?${params}`, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+      });
+      if (controller.signal.aborted) return;
+      if (response.status === 429) {
+        setMessage("Wacht even en probeer opnieuw.");
+        return;
+      }
+      if (!response.ok) throw new Error("geocode");
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(data?.results)) throw new Error("geocode");
+      setAddresses(data.results);
+      setMessage(data.results.length ? "" : "Geen adres gevonden in Enschede.");
+    } catch {
+      if (!controller.signal.aborted) setMessage("Adres zoeken lukt nu niet. Probeer opnieuw.");
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        setLoading(false);
+      }
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const buttons = Array.from(list.current?.querySelectorAll("button") ?? []);
+    if (!buttons.length) return;
+    event.preventDefault();
+    const index = buttons.findIndex((button) => button === event.target);
+    const next = event.key === "ArrowDown" ? index + 1 : (index < 0 ? buttons.length : index) - 1;
+    (buttons[next] ?? input.current)?.focus();
+  }
+
+  const hint = term && !matches.length && !addresses
+    ? "Zoek dit adres met Enter of het vergrootglas."
+    : "";
+  const count = matches.length + (addresses?.length ?? 0);
+
+  return (
+    <div className="map-search pointer-events-auto" onKeyDown={onKeyDown}>
+      <form
+        className="map-search-bar"
+        role="search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void searchAddress();
+        }}
+      >
         <input
-          ref={inputRef}
+          ref={input}
           type="search"
           className="map-search-input"
-          placeholder="Straat of adres in Enschede"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Adres of garage"
+          placeholder="Adres of garage"
+          autoFocus
           autoComplete="off"
           enterKeyHint="search"
+          maxLength={120}
+          value={query}
+          onChange={(event) => {
+            pending.current?.abort();
+            pending.current = null;
+            setLoading(false);
+            setAddresses(null);
+            setMessage("");
+            setQuery(event.target.value);
+          }}
         />
-        <button
-          type="button"
-          className="map-search-close"
-          aria-label="Zoeken sluiten"
-          onClick={closeSearch}
-        >
-          <X className="h-4 w-4" aria-hidden />
+        <button type="submit" className="map-search-submit" aria-label="Zoeken" disabled={loading}>
+          <Search size={18} aria-hidden />
         </button>
-      </div>
-      {(loading || results.length > 0) && (
-        <ul className="map-search-results" role="listbox">
-          {loading && results.length === 0 && (
-            <li className="map-search-result map-search-result--muted">Zoeken…</li>
-          )}
-          {results.map((r) => (
-            <li key={`${r.lon},${r.lat}`}>
+        <button type="button" className="map-search-close" aria-label="Zoeken sluiten" onClick={onClose}>
+          <X size={18} aria-hidden />
+        </button>
+      </form>
+      <div className="map-search-results">
+        <p className={message || hint ? "map-search-status" : "sr-only"} role="status">
+          {message || hint || (count === 1 ? "1 resultaat" : `${count} resultaten`)}
+        </p>
+        <ul className="map-search-list" ref={list} aria-label="Zoekresultaten">
+          {addresses?.map((address) => (
+            <li key={`${address.lon},${address.lat},${address.fullLabel}`}>
               <button
                 type="button"
                 className="map-search-result"
-                role="option"
                 onClick={() => {
-                  onSelect(r);
-                  closeSearch();
+                  onSelect(address);
+                  onClose();
                 }}
               >
-                {r.label}
+                <MapPin className="map-search-pin" size={18} aria-hidden />
+                <span className="map-search-name">{address.label}</span>
+              </button>
+            </li>
+          ))}
+          {matches.map((garage) => (
+            <li key={garage.id}>
+              <button
+                type="button"
+                className="map-search-result"
+                onClick={() => {
+                  onGarageSelect(garage);
+                  onClose();
+                }}
+              >
+                <span className="map-search-parking" aria-hidden>P</span>
+                <span className="map-search-name">
+                  {garage.shortLabel}
+                  <small>{garageSearchNote(garage.id, clock)}</small>
+                </span>
+                <span className="map-search-value">{garagePanelCopy(garage, clock).right}</span>
               </button>
             </li>
           ))}
         </ul>
-      )}
+      </div>
     </div>
   );
 }

@@ -2,6 +2,7 @@
 
 import {
   GeoJSONSource,
+  LngLatBounds,
   Map as MaplibreMap,
   setWorkerUrl,
   type ExpressionSpecification,
@@ -9,14 +10,17 @@ import {
   type MapTouchEvent,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { MapPin, SquareParking } from "lucide-react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { FeatureCollection } from "geojson";
+import centroid from "@turf/centroid";
 import {
   buildZoneLabelPoints,
   parseZoneCollectionKey,
   zoneCollectionKey,
   ZONE_LABEL_FONT,
 } from "@/lib/zone-labels";
+import { isInEnschede } from "@/lib/enschede";
 import type { ZoneCollections } from "@/lib/zones";
 import {
   computeZoneFeatureState,
@@ -32,15 +36,13 @@ import {
 } from "@/lib/zone-map-highlight";
 import type { GarageMarkerData } from "@/lib/garages";
 import { resolveMapActivation } from "@/lib/map-activation";
-import { mapPaintTransition, MOTION } from "@/lib/motion";
+import { priceFitPadding, priceLabelOffsets } from "@/lib/map-price-layout";
+import { mapPaintTransition, MOTION, motionMs } from "@/lib/motion";
 import {
   clearUserLocationData,
   ensureMapOverlayLayers,
-  GARAGES_FILL_LAYER,
-  GARAGES_HIT_LAYER,
-  GARAGES_LABEL_LAYER,
   GARAGES_SOURCE,
-  OVERLAY_HIT_LAYERS,
+  nearestMapMarker,
   setDestinationOverlayData,
   setGarageOverlayData,
   setUserLocationData,
@@ -48,8 +50,6 @@ import {
 } from "@/lib/map-overlays";
 import type { HoveredMapFeature } from "@/lib/panel-context";
 import {
-  STADSERF_ACCESS_FILL_LAYER,
-  STADSERF_ACCESS_HIT_LAYER,
   STADSERF_ACCESS_SOURCE,
   stadserfAccessPoints,
 } from "@/lib/stadserf-access";
@@ -68,8 +68,19 @@ import {
 } from "@/lib/stadserf";
 import { MAP_STYLE_URL } from "@/lib/map-theme";
 import type { GeoPosition } from "@/hooks/use-geolocation";
+import prices from "./map-prices.module.css";
 
 export type { GarageMarkerData };
+
+export type PriceMarker = {
+  id: string;
+  lon: number;
+  lat: number;
+  label: string;
+  price: string;
+  selected: boolean;
+  kind: "street" | "garage";
+};
 
 type ParkingMapProps = {
   zones: ZoneCollections | null;
@@ -90,6 +101,10 @@ type ParkingMapProps = {
   stadserfBoundary: FeatureCollection | null;
   destination: { lon: number; lat: number } | null;
   flyTo: { lon: number; lat: number; token: number } | null;
+  priceMarkers: readonly PriceMarker[];
+  onPriceSelect: (id: string) => void;
+  priceFitKey: string | null;
+  panelInsets: { top: number; bottom: number; left: number };
   onMapBackgroundClick: (payload: { lon: number; lat: number }) => void;
   recenterToken: number;
   zoomStep?: { dir: 1 | -1; token: number } | null;
@@ -129,14 +144,23 @@ const DESKTOP_ZONE_HOVER =
   typeof window !== "undefined" &&
   window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
-const DEFAULT_CENTER: [number, number] = [6.8937, 52.2215];
-const MAPLIBRE_WORKER_URL =
-  "https://cdn.jsdelivr.net/npm/maplibre-gl@6.13.0/dist/maplibre-gl-worker.mjs";
+/** Keep the northern garage below the status panel and Van Heek clear of the mobile controls. */
+function initialCamera(container: HTMLElement) {
+  const { clientWidth: width, clientHeight: height } = container;
+  const mobile = width < 560;
+  const center: [number, number] = [mobile ? 6.89585 : 6.89435, 52.2237];
+  const scale = Math.min(1, (height - (mobile ? 242 : 210)) / 625, mobile ? (width - 100) / 300 : 1);
+  return { center, zoom: 14 + Math.log2(Math.max(0.5, scale)) };
+}
+const MAPLIBRE_WORKER_URL = new URL(
+  "maplibre-gl/dist/maplibre-gl-worker.mjs",
+  import.meta.url,
+).href;
 
 /** Keep the map strictly 2D / north-up top view. */
 const FLAT_CAMERA = { pitch: 0, bearing: 0 } as const;
 
-const ZONE_LABEL_HALO_COLOR = "rgba(8, 10, 14, 0.62)";
+const ZONE_LABEL_HALO_COLOR = "rgba(8, 10, 14, 0.88)";
 
 const PERMIT_LABEL_MIN_ZOOM = 14.75;
 
@@ -150,29 +174,38 @@ function applyFlatMapStyle(map: MaplibreMap) {
   }
 }
 
-/** Slightly mute non-parking basemap detail so zones and markers stand out. */
+/** Keep street names legible over both the amber and burgundy zone fills. */
 function applyParkingFocusBasemap(map: MaplibreMap) {
-  const style = map.getStyle();
-  if (!style?.layers) return;
-
-  for (const layer of style.layers) {
-    const id = layer.id.toLowerCase();
-    if (layer.type === "symbol") {
-      const isPoi = id.includes("poi") || id.includes("amenity") || id.includes("shop");
-      const isRoadLabel =
-        id.includes("road") || id.includes("street") || id.includes("highway");
-      try {
-        if (isPoi) {
-          map.setPaintProperty(layer.id, "text-opacity", 0.26);
-          map.setPaintProperty(layer.id, "icon-opacity", 0.18);
-        } else if (isRoadLabel) {
-          map.setPaintProperty(layer.id, "text-opacity", 0.48);
-        }
-      } catch {
-        /* layer may not expose these paints */
-      }
+  if (process.env.NEXT_PUBLIC_MAP_STYLE_URL) return;
+  const roads: Record<string, string> = {
+    highway_major_inner: "#495261",
+    highway_motorway_inner: "#515e70",
+    highway_minor: "#333e4c",
+    highway_path: "#29313d",
+  };
+  for (const layer of map.getStyle().layers) {
+    const { id } = layer;
+    if (layer.type === "line" && roads[id]) {
+      map.setPaintProperty(id, "line-color", roads[id]);
+    } else if (layer.type === "fill" && id === "landcover_wood") {
+      // The dark style references a pattern absent from its sprite.
+      map.setPaintProperty(id, "fill-pattern", undefined);
+      map.setPaintProperty(id, "fill-color", "#182d29");
+    } else if (layer.type === "symbol" && layer["source-layer"] === "transportation_name") {
+      map.setLayoutProperty(id, "text-transform", "none");
+      map.setLayoutProperty(id, "text-size", ["interpolate", ["linear"], ["zoom"], 13, 11, 17, 14]);
+      map.setPaintProperty(id, "text-opacity", ["interpolate", ["linear"], ["zoom"], 13, 0.78, 16, 1]);
+      map.setPaintProperty(id, "text-color", "#c5ceda");
+      map.setPaintProperty(id, "text-halo-color", "#10151e");
+      map.setPaintProperty(id, "text-halo-width", 1.4);
     }
   }
+}
+
+function firstStreetLabel(map: MaplibreMap) {
+  return map.getStyle().layers.find(
+    (layer) => layer.type === "symbol" && layer["source-layer"] === "transportation_name",
+  )?.id;
 }
 
 function paidLabelSizeAtZoom(
@@ -206,15 +239,15 @@ const PAID_ZONE_LABEL_SIZE: ExpressionSpecification = [
   11,
   0,
   12,
-  paidLabelSizeAtZoom(38, 34, 31, 28),
+  paidLabelSizeAtZoom(25, 23, 21, 19),
   13.5,
-  paidLabelSizeAtZoom(50, 46, 42, 38),
+  paidLabelSizeAtZoom(36, 34, 31, 28),
   15,
-  paidLabelSizeAtZoom(64, 58, 53, 48),
+  paidLabelSizeAtZoom(46, 44, 41, 38),
   16.5,
-  paidLabelSizeAtZoom(74, 68, 63, 58),
+  paidLabelSizeAtZoom(51, 49, 47, 43),
   18,
-  paidLabelSizeAtZoom(84, 78, 72, 66),
+  paidLabelSizeAtZoom(54, 51, 49, 46),
 ];
 
 const PERMIT_ZONE_LABEL_SIZE: ExpressionSpecification = [
@@ -222,7 +255,7 @@ const PERMIT_ZONE_LABEL_SIZE: ExpressionSpecification = [
   ["linear"],
   ["zoom"],
   PERMIT_LABEL_MIN_ZOOM,
-  0,
+  10,
   PERMIT_LABEL_MIN_ZOOM + 0.5,
   11,
   16,
@@ -231,21 +264,9 @@ const PERMIT_ZONE_LABEL_SIZE: ExpressionSpecification = [
 
 const PAID_ZONE_LABEL_OPACITY: ExpressionSpecification = [
   "case",
-  [
-    "all",
-    ["boolean", ["get", "emphasized"], false],
-    ["boolean", ["get", "labelHover"], false],
-  ],
-  0.96,
-  ["boolean", ["get", "emphasized"], false],
-  0.9,
-  ["boolean", ["get", "labelHover"], false],
-  0.8,
-  ["boolean", ["get", "labelSelected"], false],
-  0.86,
-  ["==", ["get", "centre"], true],
-  0.54,
-  0.62,
+  ["any", ["get", "emphasized"], ["get", "labelHover"], ["get", "labelSelected"]],
+  1,
+  0.83,
 ];
 
 const PAID_ZONE_LABEL_HALO_WIDTH: ExpressionSpecification = [
@@ -265,9 +286,9 @@ const PAID_ZONE_LABEL_HALO_WIDTH: ExpressionSpecification = [
   2,
 ];
 
-const PERMIT_ZONE_LABEL_OPACITY = 0.42;
+const PERMIT_ZONE_LABEL_OPACITY = 0.88;
 
-const ZONE_LABEL_HALO_COLOR_ACTIVE = "rgba(255, 255, 255, 0.16)";
+const ZONE_LABEL_HALO_COLOR_ACTIVE = "rgba(8, 10, 14, 0.98)";
 
 function stylePaidZoneLabels(map: MaplibreMap) {
   const id = "zone-labels-paid";
@@ -507,6 +528,24 @@ function syncLabelVisualState(
   (map.getSource(sourceId) as GeoJSONSource).setData(next);
 }
 
+function setStadserfFeatureState(
+  map: MaplibreMap,
+  state: { hover?: boolean; selected?: boolean; current?: boolean },
+) {
+  if (!map.getSource(STADSERF_SOURCE)) return;
+  map.setFeatureState({ source: STADSERF_SOURCE, id: STADSERF_FEATURE_ID }, state);
+}
+
+function setAccessFeatureState(
+  map: MaplibreMap,
+  id: string | null,
+  state: "hover" | "selected",
+  value: boolean,
+) {
+  if (!id || !map.getSource(STADSERF_ACCESS_SOURCE)) return;
+  map.setFeatureState({ source: STADSERF_ACCESS_SOURCE, id }, { [state]: value });
+}
+
 export function ParkingMap({
   zones,
   position,
@@ -520,6 +559,10 @@ export function ParkingMap({
   stadserfBoundary,
   destination,
   flyTo,
+  priceMarkers = [],
+  onPriceSelect,
+  priceFitKey = null,
+  panelInsets = { top: 0, bottom: 0, left: 0 },
   onMapBackgroundClick,
   recenterToken,
   zoomStep = null,
@@ -534,8 +577,11 @@ export function ParkingMap({
   onZoneHoverChange,
 }: ParkingMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [mapReady, setMapReady] = useState(false);
   const mapRef = useRef<MaplibreMap | null>(null);
-  const hasCenteredOnUser = useRef(false);
+  const priceOverlayRef = useRef<HTMLDivElement>(null);
+  const fittedKey = useRef<string | null>(null);
+  const comparing = priceFitKey != null && priceMarkers.length > 0;
   const labelPointsRef = useRef<FeatureCollection | null>(null);
   const zonesAppliedRef = useRef<ZoneCollections | null>(null);
   const onUserMovedMapRef = useRef(onUserMovedMap);
@@ -595,7 +641,7 @@ export function ParkingMap({
     stadserfCurrent,
   ]);
 
-  const syncAllZoneVisualState = (map: MaplibreMap) => {
+  const syncAllZoneVisualState = useCallback((map: MaplibreMap) => {
     syncZoneFeatureStates(
       map,
       zoneStateTargetsRef.current,
@@ -610,13 +656,13 @@ export function ParkingMap({
       selectedZoneKeyRef.current,
       hoveredZoneKeyRef.current,
     );
-  };
+  }, []);
 
-  const notifyFeatureHover = (hover: HoveredMapFeature | null) => {
+  const notifyFeatureHover = useCallback((hover: HoveredMapFeature | null) => {
     onZoneHoverChangeRef.current?.(hover);
-  };
+  }, []);
 
-  const notifyZoneHover = (zoneKey: string | null) => {
+  const notifyZoneHover = useCallback((zoneKey: string | null) => {
     if (!zoneKey) {
       notifyFeatureHover(null);
       return;
@@ -627,9 +673,9 @@ export function ParkingMap({
       return;
     }
     notifyFeatureHover({ kind: parsed.kind, zoneRaw: parsed.zoneRaw });
-  };
+  }, [notifyFeatureHover]);
 
-  const setHoveredZoneKey = (
+  const setHoveredZoneKey = useCallback((
     map: MaplibreMap,
     zoneKey: string | null,
     notify = true,
@@ -638,33 +684,15 @@ export function ParkingMap({
     hoveredZoneKeyRef.current = zoneKey;
     syncAllZoneVisualState(map);
     if (notify) notifyZoneHover(zoneKey);
-  };
+  }, [syncAllZoneVisualState, notifyZoneHover]);
 
-  const setStadserfFeatureState = (
-    map: MaplibreMap,
-    state: { hover?: boolean; selected?: boolean; current?: boolean },
-  ) => {
-    if (!map.getSource(STADSERF_SOURCE)) return;
-    map.setFeatureState({ source: STADSERF_SOURCE, id: STADSERF_FEATURE_ID }, state);
-  };
-
-  const syncStadserfHover = (map: MaplibreMap) => {
+  const syncStadserfHover = useCallback((map: MaplibreMap) => {
     setStadserfFeatureState(map, {
       hover: stadserfHoverRef.current || hoveredAccessIdRef.current != null,
     });
-  };
+  }, []);
 
-  const setAccessFeatureState = (
-    map: MaplibreMap,
-    id: string | null,
-    state: "hover" | "selected",
-    value: boolean,
-  ) => {
-    if (!id || !map.getSource(STADSERF_ACCESS_SOURCE)) return;
-    map.setFeatureState({ source: STADSERF_ACCESS_SOURCE, id }, { [state]: value });
-  };
-
-  const setOverlayHover = (map: MaplibreMap, source: string | null, id: string | null) => {
+  const setOverlayHover = useCallback((map: MaplibreMap, source: string | null, id: string | null) => {
     const previous = hoveredOverlayRef.current;
     if (previous && (previous.source !== source || previous.id !== id)) {
       if (map.getSource(previous.source)) {
@@ -681,52 +709,29 @@ export function ParkingMap({
     if (previous?.source === source && previous.id === id) return;
     map.setFeatureState({ source, id }, { hover: true });
     hoveredOverlayRef.current = { source, id };
-  };
+  }, []);
 
-  const setAccessHover = (map: MaplibreMap, id: string | null) => {
+  const setAccessHover = useCallback((map: MaplibreMap, id: string | null) => {
     if (hoveredAccessIdRef.current === id) return;
     setAccessFeatureState(map, hoveredAccessIdRef.current, "hover", false);
     hoveredAccessIdRef.current = id;
     setAccessFeatureState(map, id, "hover", true);
     syncStadserfHover(map);
-  };
+  }, [syncStadserfHover]);
 
-  const setStadserfHover = (map: MaplibreMap, hovered: boolean) => {
+  const setStadserfHover = useCallback((map: MaplibreMap, hovered: boolean) => {
     if (stadserfHoverRef.current === hovered) return;
     stadserfHoverRef.current = hovered;
     syncStadserfHover(map);
-  };
+  }, [syncStadserfHover]);
 
   const activateMapPoint = (
     map: MaplibreMap,
     point: { x: number; y: number },
     lngLat: { lng: number; lat: number },
   ) => {
-    const overlayLayers = OVERLAY_HIT_LAYERS.filter((id) => map.getLayer(id));
     const screenPoint: [number, number] = [point.x, point.y];
-    let overlay:
-      | { kind: "garage"; id?: string }
-      | { kind: "stadserf-access"; id: string }
-      | null = null;
-    if (overlayLayers.length > 0) {
-      const overlayHit = map.queryRenderedFeatures(screenPoint, {
-        layers: [...overlayLayers],
-      })[0];
-      const kind = overlayHit?.properties?.kind as string | undefined;
-      if (kind === "garage") {
-        overlay = {
-          kind: "garage",
-          id: overlayHit?.properties?.id as string | undefined,
-        };
-      }
-    }
-    if (!overlay && map.getLayer(STADSERF_ACCESS_HIT_LAYER)) {
-      const accessHit = map.queryRenderedFeatures(screenPoint, {
-        layers: [STADSERF_ACCESS_HIT_LAYER],
-      })[0];
-      const accessId = accessHit?.properties?.id as string | undefined;
-      if (accessId) overlay = { kind: "stadserf-access", id: accessId };
-    }
+    const overlay = nearestMapMarker(map, point);
 
     const stadserfHit =
       map.getLayer(STADSERF_FILL_LAYER) != null &&
@@ -772,6 +777,9 @@ export function ParkingMap({
       setHoveredZoneKey(map, null);
       setStadserfHover(map, false);
       onStadserfSelectRef.current();
+      if (map.getZoom() < 15.3) {
+        map.easeTo({ center: [lngLat.lng, lngLat.lat], zoom: 15.5, duration: 450 });
+      }
       return;
     }
     if (activation.type === "zone") {
@@ -816,10 +824,7 @@ export function ParkingMap({
     setStadserfHover(map, false);
     const canvas = map.getCanvas?.();
     if (canvas) canvas.style.cursor = "";
-    // These helpers are recreated every render and only read refs. Re-running
-    // when they change would clear a hover on every paint after a dismiss.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hoverClearToken]);
+  }, [hoverClearToken, setHoveredZoneKey, setAccessHover, setOverlayHover, setStadserfHover]);
 
   useLayoutEffect(() => {
     selectionActiveRef.current = selectionActive;
@@ -834,9 +839,7 @@ export function ParkingMap({
     setOverlayHover(map, null, null);
     setStadserfHover(map, false);
     notifyFeatureHover(null);
-    // Helpers only read refs. Depending on them would re-clear hover every paint.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectionActive]);
+  }, [selectionActive, notifyFeatureHover, setHoveredZoneKey, setAccessHover, setOverlayHover, setStadserfHover]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -846,8 +849,7 @@ export function ParkingMap({
     const map = new MaplibreMap({
       container: containerRef.current,
       style: MAP_STYLE_URL,
-      center: DEFAULT_CENTER,
-      zoom: 14,
+      ...initialCamera(containerRef.current),
       attributionControl: false,
       ...FLAT_CAMERA,
       maxPitch: 0,
@@ -857,7 +859,11 @@ export function ParkingMap({
       touchPitch: false,
     });
 
+    map.once("idle", () => setMapReady(true));
     map.touchZoomRotate.disableRotation();
+    map.on("zoomstart", (event) => {
+      if (event.originalEvent) onUserMovedMapRef.current();
+    });
 
     let pendingTouch: {
       point: { x: number; y: number };
@@ -935,10 +941,9 @@ export function ParkingMap({
       zoneHoverHandlersBound.current = false;
       hoveredZoneKeyRef.current = null;
       hoveredAccessIdRef.current = null;
-      hasCenteredOnUser.current = false;
       zonesAppliedRef.current = null;
     };
-  }, []);
+  }, [notifyFeatureHover, setHoveredZoneKey, setAccessHover, setOverlayHover, setStadserfHover]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -948,6 +953,7 @@ export function ParkingMap({
 
     const apply = () => {
       const enriched = enrichZoneCollections(zones);
+      const before = map.getLayer(STADSERF_FILL_LAYER) ? STADSERF_FILL_LAYER : firstStreetLabel(map);
       zoneStateTargetsRef.current = enriched.stateTargets;
 
       for (const [id, data] of [
@@ -967,7 +973,7 @@ export function ParkingMap({
               "fill-color": ["get", "fill"],
               "fill-opacity": ZONE_FILL_OPACITY,
             },
-          });
+          }, before);
           map.addLayer({
             id: `${id}-line`,
             type: "line",
@@ -977,7 +983,7 @@ export function ParkingMap({
               "line-width": ZONE_LINE_WIDTH,
               "line-opacity": ZONE_LINE_OPACITY,
             },
-          });
+          }, before);
           applyZoneLayerPaint(map, id);
         }
         if (map.getLayer(`${id}-label`)) {
@@ -1036,24 +1042,8 @@ export function ParkingMap({
           }, ZONE_HOVER_LEAVE_MS);
         };
 
-        const queryTop = (point: MapMouseEvent["point"], ids: string[]) => {
-          const layers = ids.filter((id) => map.getLayer(id));
-          if (layers.length === 0) return undefined;
-          return map.queryRenderedFeatures(point, { layers })[0];
-        };
-
         const pointerIsInteractive = (point: MapMouseEvent["point"]) => {
-          const garageHit = queryTop(point, [
-            GARAGES_HIT_LAYER,
-            GARAGES_FILL_LAYER,
-            GARAGES_LABEL_LAYER,
-          ]);
-          if (garageHit?.properties?.kind === "garage" && garageHit.properties?.id) return true;
-          const accessHit = queryTop(point, [
-            STADSERF_ACCESS_HIT_LAYER,
-            STADSERF_ACCESS_FILL_LAYER,
-          ]);
-          if (accessHit?.properties?.id) return true;
+          if (nearestMapMarker(map, point)) return true;
           if (
             map.getLayer(STADSERF_FILL_LAYER) != null &&
             map.queryRenderedFeatures(point, { layers: [STADSERF_FILL_LAYER] }).length > 0
@@ -1080,13 +1070,9 @@ export function ParkingMap({
             if (featureHoverActive() || outsideHoverRef.current) clearHoverEmphasis();
             return;
           }
-          const garageHit = queryTop(point, [
-            GARAGES_HIT_LAYER,
-            GARAGES_FILL_LAYER,
-            GARAGES_LABEL_LAYER,
-          ]);
-          const garageId = garageHit?.properties?.id as string | undefined;
-          if (garageHit?.properties?.kind === "garage" && garageId) {
+          const marker = nearestMapMarker(map, point);
+          if (marker?.kind === "garage") {
+            const garageId = marker.id;
             const garage = garageByIdRef.current.get(garageId);
             map.getCanvas().style.cursor = "pointer";
             outsideHoverRef.current = false;
@@ -1098,12 +1084,8 @@ export function ParkingMap({
             notifyFeatureHover(garage ? { kind: "garage", garage } : null);
             return;
           }
-          const accessHit = queryTop(point, [
-            STADSERF_ACCESS_HIT_LAYER,
-            STADSERF_ACCESS_FILL_LAYER,
-          ]);
-          const accessId = (accessHit?.properties?.id as string | undefined) ?? null;
-          if (accessId) {
+          if (marker?.kind === "stadserf-access") {
+            const accessId = marker.id;
             map.getCanvas().style.cursor = "pointer";
             outsideHoverRef.current = false;
             cancelZoneLeave();
@@ -1145,6 +1127,11 @@ export function ParkingMap({
             return;
           }
           map.getCanvas().style.cursor = "pointer";
+          const { lng, lat } = map.unproject(point);
+          if (!isInEnschede(lng, lat)) {
+            clearHoverEmphasis();
+            return;
+          }
           if (featureHoverActive()) {
             scheduleOutsideHover();
             return;
@@ -1175,7 +1162,10 @@ export function ParkingMap({
       zoneLeaveTimerRef.current = 0;
       stop();
     };
-  }, [zones]);
+  }, [
+    zones, notifyZoneHover, notifyFeatureHover, syncAllZoneVisualState,
+    setHoveredZoneKey, setAccessHover, setOverlayHover, setStadserfHover,
+  ]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1185,7 +1175,7 @@ export function ParkingMap({
     const sync = () => syncAllZoneVisualState(map);
 
     return whenStyleReady(map, sync);
-  }, [activeZoneLabelKey, selectedZoneKey, zones]);
+  }, [activeZoneLabelKey, selectedZoneKey, zones, syncAllZoneVisualState]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1201,15 +1191,11 @@ export function ParkingMap({
       setUserLocationData(map, lon, lat, accuracy),
     );
 
-    if (!hasCenteredOnUser.current) {
-      map.easeTo({ center: [lon, lat], zoom: 16, duration: 600, ...FLAT_CAMERA });
-      hasCenteredOnUser.current = true;
-    }
     return stop;
   }, [position]);
 
   useEffect(() => {
-    if (followUser && position && mapRef.current) {
+    if (!comparing && followUser && position && mapRef.current) {
       mapRef.current.easeTo({
         center: [position.lon, position.lat],
         zoom: 16,
@@ -1217,11 +1203,12 @@ export function ParkingMap({
         ...FLAT_CAMERA,
       });
     }
-  }, [followUser, position, recenterToken]);
+  }, [comparing, followUser, position, recenterToken]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !zoomStep) return;
+    onUserMovedMapRef.current();
     map.easeTo({
       zoom: map.getZoom() + zoomStep.dir,
       duration: 220,
@@ -1237,6 +1224,7 @@ export function ParkingMap({
         | (GeoJSONSource & { promoteId?: unknown })
         | undefined;
       if (existing && existing.promoteId !== "id") {
+        if (map.getLayer("stadserf-label")) map.removeLayer("stadserf-label");
         if (map.getLayer(STADSERF_LINE_LAYER)) map.removeLayer(STADSERF_LINE_LAYER);
         if (map.getLayer(STADSERF_FILL_LAYER)) map.removeLayer(STADSERF_FILL_LAYER);
         map.removeSource(STADSERF_SOURCE);
@@ -1251,6 +1239,7 @@ export function ParkingMap({
         (map.getSource(STADSERF_SOURCE) as GeoJSONSource).setData(stadserfBoundary);
       }
 
+      const before = firstStreetLabel(map);
       if (!map.getLayer(STADSERF_FILL_LAYER)) {
         map.addLayer({
           id: STADSERF_FILL_LAYER,
@@ -1260,7 +1249,7 @@ export function ParkingMap({
             "fill-color": STADSERF_FILL_COLOR,
             "fill-opacity": STADSERF_FILL_OPACITY,
           },
-        });
+        }, before);
       }
 
       if (!map.getLayer(STADSERF_LINE_LAYER)) {
@@ -1278,11 +1267,35 @@ export function ParkingMap({
             "line-opacity": STADSERF_LINE_OPACITY,
             "line-dasharray": [2.4, 1.8],
           },
-        });
+        }, before);
       } else if (map.getLayer(STADSERF_FILL_LAYER)) {
         map.moveLayer(STADSERF_FILL_LAYER, STADSERF_LINE_LAYER);
       }
 
+      // A polygon can yield one symbol per vector tile. Use one explicit label point.
+      if (!map.getSource("stadserf-label-point")) {
+        map.addSource("stadserf-label-point", { type: "geojson", data: centroid(stadserfBoundary) });
+      }
+      if (!map.getLayer("stadserf-label")) {
+        map.addLayer({
+          id: "stadserf-label",
+          type: "symbol",
+          source: "stadserf-label-point",
+          minzoom: 13,
+          layout: {
+            "text-field": "Stadserf",
+            "text-font": [...ZONE_LABEL_FONT],
+            "text-size": ["interpolate", ["linear"], ["zoom"], 13.4, 12, 16, 16],
+            "text-letter-spacing": 0.05,
+            "text-allow-overlap": true,
+          },
+          paint: {
+            "text-color": "#e6b1f5",
+            "text-halo-color": "#171121",
+            "text-halo-width": 1.8,
+          },
+        });
+      }
       applyStadserfPaint(map);
       setStadserfFeatureState(map, {
         selected: stadserfSelectedRef.current,
@@ -1337,22 +1350,108 @@ export function ParkingMap({
     return whenStyleReady(map, () => setDestinationOverlayData(map, destination));
   }, [destination]);
 
-  useEffect(() => {
+  // Only react to a new search, never replay the previous destination on closing a comparison.
+  const flyToSearch = useEffectEvent(() => {
     const map = mapRef.current;
-    if (!map || !flyTo) return;
+    if (!map || !flyTo || comparing) return;
     map.easeTo({
       center: [flyTo.lon, flyTo.lat],
       zoom: 16,
       duration: 700,
       ...FLAT_CAMERA,
     });
+  });
+  useEffect(() => {
+    flyToSearch();
   }, [flyTo]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    const overlay = priceOverlayRef.current;
+    if (!map || !overlay) return;
+    const buttons = Array.from(overlay.querySelectorAll("button"));
+    const draw = () => {
+      const { clientWidth, clientHeight } = overlay;
+      const points = priceMarkers.map(({ lon, lat }, i) => {
+        const { x, y } = map.project([lon, lat]);
+        return { x, y, width: buttons[i].offsetWidth, height: buttons[i].offsetHeight };
+      });
+      const offsets = priceLabelOffsets(points);
+      points.forEach(({ x, y }, i) => {
+        const style = buttons[i].style;
+        style.transform = `translate(${Math.round(x)}px, ${Math.round(y + offsets[i])}px) translate(-50%, -50%)`;
+        style.visibility = x < 0 || y < 0 || x > clientWidth || y > clientHeight
+          ? "hidden" : "visible";
+      });
+    };
+    const observer = new ResizeObserver(draw);
+    buttons.forEach((button) => observer.observe(button));
+    map.on("move", draw);
+    map.on("resize", draw);
+    draw();
+    return () => {
+      observer.disconnect();
+      map.off("move", draw);
+      map.off("resize", draw);
+    };
+  }, [priceMarkers]);
+
+  const fitPrices = useEffectEvent(() => {
+    const map = mapRef.current;
+    const overlay = priceOverlayRef.current;
+    if (!map || !overlay || !comparing) return;
+    const bounds = new LngLatBounds();
+    priceMarkers.forEach(({ lon, lat }) => bounds.extend([lon, lat]));
+    const widest = Math.max(...Array.from(overlay.querySelectorAll("button"), (el) => el.offsetWidth));
+    map.fitBounds(bounds, {
+      padding: priceFitPadding(overlay.clientWidth, overlay.clientHeight, panelInsets, widest),
+      maxZoom: 16,
+      linear: true,
+      duration: motionMs(MOTION.island),
+    });
+    fittedKey.current = priceFitKey;
+  });
+
+  useEffect(() => {
+    if (!comparing) {
+      fittedKey.current = null;
+      return;
+    }
+    if (fittedKey.current === priceFitKey) return;
+    // Let the panels settle before fitting once. Price updates must preserve manual zoom and pan.
+    const timer = window.setTimeout(fitPrices, 80);
+    return () => window.clearTimeout(timer);
+  }, [comparing, priceFitKey, panelInsets.top, panelInsets.bottom]);
+
   return (
-    <div
-      ref={containerRef}
-      className="absolute inset-0 z-0 h-full w-full"
-      aria-label="Kaart Enschede"
-    />
+    <>
+      <div
+        ref={containerRef}
+        className="absolute inset-0 z-0 h-full w-full"
+        aria-label="Kaart Enschede"
+        aria-busy={!mapReady}
+      />
+      {priceMarkers.length > 0 && (
+        <div ref={priceOverlayRef} className={prices.overlay}>
+          {priceMarkers.map(({ id, kind, selected, label, price }) => {
+            const Icon = kind === "street" ? MapPin : SquareParking;
+            return (
+              <button
+                type="button"
+                key={id}
+                className={prices.marker}
+                aria-label={`${kind === "garage" ? "Garage " : ""}${label} ${price}`}
+                aria-pressed={selected}
+                onClick={() => onPriceSelect(id)}
+              >
+                <Icon size={16} aria-hidden />
+                <span>{label}</span>
+                <strong>{price}</strong>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </>
   );
 }

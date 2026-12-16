@@ -3,7 +3,8 @@ import { point } from "@turf/helpers";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import type { Feature, FeatureCollection, Polygon } from "geojson";
 import { stadserfBoundaryData } from "@/data/stadserf-boundary-data";
-import { formatEuro } from "@/lib/tariffs";
+import { amsterdamDate } from "@/lib/parking-schedule";
+import { formatEuro, tariffYearFor } from "@/lib/tariffs";
 
 /**
  * Voetgangerszone / stadserf access rules — update amounts here for new years.
@@ -17,8 +18,6 @@ export const STADSERF = {
   accessStartMinute: 0,
   accessEndHour: 11,
   accessEndMinute: 0,
-  /** Incidentele dagontheffing toegang (leges 2026). */
-  dayPermitEur: 17.25,
   dayPermitValidHours: 30,
   dayPermitFromHour: 0,
   dayPermitUntilNextMorningHour: 6,
@@ -116,8 +115,15 @@ export function formatStadserfCountdown(msRemaining: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-export function formatStadserfDayPermitPrice(): string {
-  return `€ ${formatEuro(STADSERF.dayPermitEur)}`;
+// Access only. See STADSERF.sourceUrl and https://lokaleregelgeving.overheid.nl/CVDR771188/1 (1.35.d.1).
+const DAY_PERMIT_EUR = { 2026: 17.25, 2027: 19.15 } as const;
+
+export function stadserfDayPermitEur(now = new Date()): number {
+  return DAY_PERMIT_EUR[tariffYearFor(amsterdamDate(now).getFullYear())];
+}
+
+export function formatStadserfDayPermitPrice(now = new Date()): string {
+  return `€ ${formatEuro(stadserfDayPermitEur(now))}`;
 }
 
 export function resolveStadserfStatus(now = new Date()): StadserfStatus {
@@ -143,7 +149,7 @@ export function resolveStadserfStatus(now = new Date()): StadserfStatus {
     left: `vanaf ${pad2(STADSERF.accessStartHour)}:${pad2(STADSERF.accessStartMinute)}`,
     center: "STADSERF",
     right: "ONTHEFFING",
-    fact: `Dagontheffing toegang ${formatStadserfDayPermitPrice()}`,
+    fact: `Dagontheffing toegang ${formatStadserfDayPermitPrice(now)}`,
     windowEndsAt: null,
     tone: "stadserf",
     rightMode: "exemption",
@@ -157,7 +163,7 @@ export function stadserfAccessHoverFact(now = new Date()): string {
     const countdown = formatStadserfCountdown(end.getTime() - now.getTime());
     return `Venstertijd · nog ${countdown}`;
   }
-  return `Ontheffing vereist · ${formatStadserfDayPermitPrice()} per dag`;
+  return `Ontheffing vereist · ${formatStadserfDayPermitPrice(now)} voor 1 dag`;
 }
 
 export function stadserfAccessWindowCopy(now = new Date()): {
@@ -175,11 +181,11 @@ export function stadserfAccessWindowCopy(now = new Date()): {
   }
   return {
     title: "Ontheffing vereist",
-    detail: `Dagontheffing toegang ${formatStadserfDayPermitPrice()}`,
+    detail: `Dagontheffing toegang ${formatStadserfDayPermitPrice(now)}`,
   };
 }
 
-export function stadserfSelectedDetails(): {
+export function stadserfSelectedDetails(now = new Date()): {
   title: string;
   lines: string[];
   actionLabel: string;
@@ -193,7 +199,7 @@ export function stadserfSelectedDetails(): {
     title: STADSERF.title,
     lines: [
       `Zonder ontheffing: ${start}–${end} voor laden/lossen`,
-      `Dagontheffing toegang: ${formatStadserfDayPermitPrice()}`,
+      `Dagontheffing toegang: ${formatStadserfDayPermitPrice(now)}`,
       `Geldig van ${from} tot ${until} de volgende ochtend`,
       "Geeft geen toestemming om te parkeren",
       "Borden ter plaatse zijn leidend",

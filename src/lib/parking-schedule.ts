@@ -1,5 +1,5 @@
 import { addDays, set } from "date-fns";
-import { toZonedTime } from "date-fns-tz";
+import { fromZonedTime, toZonedTime } from "date-fns-tz";
 import {
   isNlFullyFreeParkingDay,
   usesNlSundayParkingSchedule,
@@ -17,6 +17,11 @@ export type TimeSlot = {
 
 export function amsterdamDate(input = new Date()): Date {
   return toZonedTime(input, TZ);
+}
+
+/** Convert an Amsterdam wall-clock value back to an instant for elapsed time calculations. */
+export function fromAmsterdamDate(date: Date): Date {
+  return fromZonedTime(date, TZ);
 }
 
 function minutesOfDay(hour: number, minute: number): number {
@@ -57,27 +62,12 @@ export function paidWindowStartOnDay(zone: PaidZoneId, day: Date): Date {
   });
 }
 
-/** Next instant paid parking begins (or `from` if already inside paid window). */
+/** Next paid start in Amsterdam wall time, or `from` if already paying. */
 export function nextPaidStart(zone: PaidZoneId, from: Date): Date {
-  for (let i = 0; i < 14; i++) {
-    const day = addDays(from, i === 0 ? 0 : 1);
-    const dayStart = set(day, {
-      hours: 0,
-      minutes: 0,
-      seconds: 0,
-      milliseconds: 0,
-    });
-    if (isNlFullyFreeParkingDay(dayStart)) continue;
-
-    const start = paidWindowStartOnDay(zone, dayStart);
-    if (i === 0 && from >= start) {
-      const end = paidWindowEndOnDay(zone, dayStart);
-      if (from < end) return from;
-      continue;
-    }
-    if (i > 0 || from < start) return start;
-  }
-  return addDays(from, 1);
+  let day = from >= paidWindowEndOnDay(zone, from) ? addDays(from, 1) : from;
+  while (isNlFullyFreeParkingDay(day)) day = addDays(day, 1);
+  const start = paidWindowStartOnDay(zone, day);
+  return from < start ? start : from;
 }
 
 export function nextPaidEnd(zone: PaidZoneId, from: Date): Date {

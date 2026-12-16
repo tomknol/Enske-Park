@@ -1,0 +1,66 @@
+.summary {
+  position: relative;
+  color: var(--map-text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+.header, .main, .rule {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.header {
+  min-height: 34px;
+  margin-block: -6px 6px;
+  font-weight: 650;
+  font-size: 0.875rem;
+  color: #ccd8e7;
+}
+.header:has(button) { margin-right: 32px; }
+.header svg, .details svg { flex-shrink: 0; }
+.header > svg { color: #85c9ff; }
+.location { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.zone { white-space: nowrap; }
+.zone::before { content: "·"; padding-right: 6px; }
+.header > button { margin-left: auto; }
+.main { justify-content: space-between; gap: 9px; }
+.main h2 { font-size: clamp(1.13rem, 5.7vw, 1.42rem); letter-spacing: -0.035em; font-weight: 760; }
+.main span { font-size: 0.93rem; color: #cddbeb; font-weight: 680; white-space: nowrap; }
+.summary[data-tone="free"] h2, .main h2[data-level="plenty"] { color: #85e7b6; }
+.main h2[data-level="busy"] { color: #ffda9d; }
+.main h2[data-level="full"] { color: #ffa39e; }
+.caption, .rule, .details {
+  margin-top: 8px;
+  color: var(--map-text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.rule { color: #ffda9d; font-weight: 540; }
+.rule > svg { flex-shrink: 0; }
+.details:not([open]) { margin: 0; }
+.details[open] { border-top: 1px solid #2a3746; padding-top: 9px; }
+.details summary {
+  position: absolute;
+  top: -5px;
+  right: -9px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  list-style: none;
+  cursor: pointer;
+  color: #a7d8ff;
+  border-radius: 12px;
+}
+.details summary::-webkit-details-marker { display: none; }
+.summary:has(.header button) .details summary { top: 43px; right: -10px; }
+.summary:has(.header button):has(.details) .main { padding-right: 34px; }
+.details[open] svg { transform: rotate(180deg); }
+.details summary:hover { background: #ffffff0d; }
+.details summary:focus-visible { outline: 2px solid #a7d8ff; }
+@media (max-width: 380px) {
+  .main span { font-size: 0.82rem; }
+  .main h2 { font-size: 1.12rem; }
+  .main { gap: 4px; }
+  .header { gap: 4px; font-size: 0.82rem; }
+}

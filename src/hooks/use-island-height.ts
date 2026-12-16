@@ -12,7 +12,8 @@ export function useIslandHeight() {
     const el = ref.current;
     if (!el) return;
 
-    const read = () => Math.round(el.getBoundingClientRect().height);
+    // Measure the layout height independently of the island's entrance scale.
+    const read = () => el.offsetHeight;
 
     setHeight(read());
 

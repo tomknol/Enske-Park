@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import centroid from "@turf/centroid";
 import type { Feature, Polygon } from "geojson";
+import { enrichZoneCollections } from "@/lib/zone-map-highlight";
 import { buildZoneLabelPoints } from "@/lib/zone-labels";
 import type { ZoneCollections, ZoneFeatureProps } from "@/lib/zones";
 
@@ -34,10 +35,14 @@ describe("northern Zone 1B label", () => {
   it("pins only the northern 1B label", () => {
     const northern = square("north", "1B", 6.89, 52.225);
     const eastern = square("east", "1B", 6.91, 52.218);
+    northern.properties.GEBIED_COD = eastern.properties.GEBIED_COD = "153-V1B";
     const zones: ZoneCollections = {
       paid: { type: "FeatureCollection", features: [northern, eastern] },
       permit: { type: "FeatureCollection", features: [] },
     };
+    const { stateTargets } = enrichZoneCollections(zones);
+    expect(stateTargets.map((target) => target.stateId)).toEqual(["north", "east"]);
+    expect(stateTargets.map((target) => target.zoneKey)).toEqual(["paid:1B", "paid:1B"]);
     const labels = buildZoneLabelPoints(zones).features.filter(
       (feature) => feature.properties.label === "1B",
     );

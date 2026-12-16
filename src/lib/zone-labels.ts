@@ -1,3 +1,4 @@
+import booleanPointInPolygon from "@turf/boolean-point-in-polygon";
 import area from "@turf/area";
 import centroid from "@turf/centroid";
 import type {
@@ -72,9 +73,9 @@ function zoneKey(zoneRaw: string | undefined, layer: "paid" | "permit"): string 
 }
 
 function labelTextColor(layer: "paid" | "permit", label: string): string {
-  if (layer === "permit") return "#8fa3bc";
-  if (label === "1" || label === "1B") return "#c47886";
-  return "#b8925c";
+  if (layer === "permit") return "#b7d9ff";
+  if (label === "1" || label === "1B") return "#ffabb7";
+  return "#f4c783";
 }
 
 /** Display text from official ZONE field (e.g. 1B). */
@@ -102,12 +103,17 @@ function buildPaidZoneLabels(
     const key = zoneKey(feature.properties?.ZONE, "paid");
     const textColor = labelTextColor("paid", label);
     const baseId = String(
-      feature.properties?.GEBIED_COD ?? feature.id ?? numericId,
+      feature.id ?? feature.properties?.GEBIED_COD ?? numericId,
     );
 
     const parts = explodeToPolygons(feature).sort((a, b) => area(b) - area(a));
     const primary = parts[0];
     if (!primary) continue;
+    // Zone 1's centroid lies in the car-restricted Stadserf, where a tap opens different rules.
+    const westOfStadserf: [number, number] = [6.8891, 52.2204];
+    const coordinates = label === "1" && booleanPointInPolygon(westOfStadserf, primary)
+      ? westOfStadserf
+      : centroid(primary).geometry.coordinates;
 
     features.push({
       type: "Feature",
@@ -125,7 +131,7 @@ function buildPaidZoneLabels(
       },
       geometry: {
         type: "Point",
-        coordinates: centroid(primary).geometry.coordinates,
+        coordinates,
       },
     });
   }

@@ -52,7 +52,24 @@ export const GARAGES_LABEL_LAYER = "garages-label";
 export const GARAGES_LABEL_DETAIL_LAYER = "garages-label-detail";
 export const DESTINATION_LAYER = "destination-dot";
 
-export const OVERLAY_HIT_LAYERS = [GARAGES_HIT_LAYER] as const;
+/** Resolve overlapping touch targets by distance to their actual screen centres. */
+export function nearestMapMarker(map: MaplibreMap, point: { x: number; y: number }) {
+  const layers = [GARAGES_HIT_LAYER, STADSERF_ACCESS_HIT_LAYER].filter((id) => map.getLayer(id));
+  let nearest: { kind: "garage" | "stadserf-access"; id: string } | null = null;
+  if (!layers.length) return nearest;
+  let best = Infinity;
+  for (const hit of map.queryRenderedFeatures([point.x, point.y], { layers })) {
+    const id = hit.properties?.id;
+    if (hit.geometry.type !== "Point" || typeof id !== "string") continue;
+    const [lon, lat] = hit.geometry.coordinates;
+    const projected = map.project([lon, lat]);
+    const distance = Math.hypot(projected.x - point.x, projected.y - point.y);
+    if (distance >= best) continue;
+    best = distance;
+    nearest = { kind: hit.layer.id === GARAGES_HIT_LAYER ? "garage" : "stadserf-access", id };
+  }
+  return nearest;
+}
 
 const OVERLAY_LAYER_ORDER = [
   USER_ACCURACY_LAYER,
@@ -74,11 +91,13 @@ const EMPTY_COLLECTION: FeatureCollection = {
 };
 
 export function garageDetailText(g: GarageMarkerData): string {
+  if (g.live && g.isOpen === false) return "P GESLOTEN";
   return garageMarkerText(g.vacant, g.live);
 }
 
 /** Compact occupancy for the fixed-size badge. The full "P 184" label does not fit. */
 export function garageBadgeText(g: GarageMarkerData): string {
+  if (g.live && g.isOpen === false) return "DICHT";
   if (!g.live || g.vacant == null) return "P";
   if (g.vacant === 0) return "VOL";
   return String(g.vacant);
@@ -224,7 +243,8 @@ function ensureStadserfAccessImages(map: MaplibreMap) {
   }
 }
 
-/** Same screen size as Stadserf openings: 16px at z11, 22px at z14, 26px at z17. */
+/** Show individual entrances only when they have space alongside the garages. */
+const ACCESS_MIN_ZOOM = 15.3;
 const OVERLAY_MARKER_RADIUS = { z11: 8, z14: 11, z17: 13 } as const;
 
 const ACCESS_MARKER_RADIUS: ExpressionSpecification = [
@@ -239,26 +259,23 @@ const ACCESS_MARKER_RADIUS: ExpressionSpecification = [
   ["*", markerEmphasisScale(), OVERLAY_MARKER_RADIUS.z17],
 ];
 
-const OVERLAY_HIT_RADIUS: ExpressionSpecification = [
-  "interpolate",
-  ["linear"],
-  ["zoom"],
-  11,
-  12,
-  17,
-  16,
+const OVERLAY_HIT_RADIUS = 22;
+const GARAGE_MARKER_RADIUS: ExpressionSpecification = [
+  "interpolate", ["linear"], ["zoom"],
+  11, ["*", markerEmphasisScale(), 9],
+  14, ["*", markerEmphasisScale(), 14],
+  17, ["*", markerEmphasisScale(), 17],
 ];
 
+function garageTextSize(size: number): ExpressionSpecification {
+  return ["step", ["length", ["get", "textCompact"]], size, 3, size * 0.74, 4, size * 0.63, 5, size * 0.5];
+}
+
 const GARAGE_TEXT_SIZE: ExpressionSpecification = [
-  "interpolate",
-  ["linear"],
-  ["zoom"],
-  11,
-  (8 * OVERLAY_MARKER_RADIUS.z11) / OVERLAY_MARKER_RADIUS.z14,
-  14,
-  8,
-  17,
-  (8 * OVERLAY_MARKER_RADIUS.z17) / OVERLAY_MARKER_RADIUS.z14,
+  "interpolate", ["linear"], ["zoom"],
+  11, garageTextSize(10),
+  14, garageTextSize(14),
+  17, garageTextSize(17),
 ];
 
 const ACCESS_ICON_SIZE: ExpressionSpecification = [
@@ -313,7 +330,7 @@ function ensureStadserfAccessLayers(map: MaplibreMap) {
       },
     });
   }
-  map.setLayerZoomRange(STADSERF_ACCESS_HIT_LAYER, 0, 24);
+  map.setLayerZoomRange(STADSERF_ACCESS_HIT_LAYER, ACCESS_MIN_ZOOM, 24);
 
   if (!map.getLayer(STADSERF_ACCESS_FILL_LAYER)) {
     map.addLayer({
@@ -326,7 +343,7 @@ function ensureStadserfAccessLayers(map: MaplibreMap) {
       },
     });
   }
-  map.setLayerZoomRange(STADSERF_ACCESS_FILL_LAYER, 0, 24);
+  map.setLayerZoomRange(STADSERF_ACCESS_FILL_LAYER, ACCESS_MIN_ZOOM, 24);
   map.setPaintProperty(STADSERF_ACCESS_FILL_LAYER, "circle-radius", ACCESS_MARKER_RADIUS);
   map.setPaintProperty(
     STADSERF_ACCESS_FILL_LAYER,
@@ -388,7 +405,7 @@ function ensureStadserfAccessLayers(map: MaplibreMap) {
       },
     });
   }
-  map.setLayerZoomRange(STADSERF_ACCESS_ICON_LAYER, 0, 24);
+  map.setLayerZoomRange(STADSERF_ACCESS_ICON_LAYER, ACCESS_MIN_ZOOM, 24);
   map.setLayoutProperty(STADSERF_ACCESS_ICON_LAYER, "icon-size", ACCESS_ICON_SIZE);
   map.setPaintProperty(STADSERF_ACCESS_ICON_LAYER, "icon-opacity", ACCESS_ICON_OPACITY);
   map.setPaintProperty(
@@ -406,9 +423,9 @@ function ensureStadserfAccessLayers(map: MaplibreMap) {
       layout: {
         "text-field": ["get", "name"],
         "text-font": [...ZONE_LABEL_FONT],
-        "text-size": 9,
+        "text-size": 11,
         "text-anchor": "top",
-        "text-offset": [0, 1.15],
+        "text-offset": [0, 1.5],
         "text-allow-overlap": true,
         "text-ignore-placement": true,
         "text-optional": true,
@@ -480,7 +497,7 @@ export function ensureMapOverlayLayers(map: MaplibreMap) {
       },
     });
   }
-  map.setPaintProperty(GARAGES_FILL_LAYER, "circle-radius", ACCESS_MARKER_RADIUS);
+  map.setPaintProperty(GARAGES_FILL_LAYER, "circle-radius", GARAGE_MARKER_RADIUS);
   map.setPaintProperty(
     GARAGES_FILL_LAYER,
     "circle-radius-transition",
@@ -489,10 +506,10 @@ export function ensureMapOverlayLayers(map: MaplibreMap) {
   map.setPaintProperty(GARAGES_FILL_LAYER, "circle-color", [
     "case",
     ["boolean", ["feature-state", "selected"], false],
-    "#1b365c",
+    "#1274d6",
     ["boolean", ["feature-state", "hover"], false],
-    "#163050",
-    "#102444",
+    "#186ac1",
+    "#155298",
   ]);
   map.setPaintProperty(
     GARAGES_FILL_LAYER,
@@ -518,7 +535,7 @@ export function ensureMapOverlayLayers(map: MaplibreMap) {
     "#f4f8fd",
     ["boolean", ["feature-state", "hover"], false],
     "#d7ebfb",
-    "#7eb0e0",
+    "#91c5ff",
   ]);
   map.setPaintProperty(
     GARAGES_FILL_LAYER,
@@ -562,7 +579,7 @@ export function ensureMapOverlayLayers(map: MaplibreMap) {
     "#ffffff",
     ["boolean", ["feature-state", "hover"], false],
     "#f4f8fd",
-    "#d5e6f6",
+    "#ffffff",
   ]);
   map.setPaintProperty(
     GARAGES_LABEL_LAYER,

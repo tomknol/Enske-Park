@@ -21,6 +21,7 @@ export type GarageMarkerData = {
   vacant: number | null;
   capacity: number | null;
   live: boolean;
+  isOpen?: boolean | null;
   level: GarageOccupancyLevel;
   lastUpdated: number | null;
 };
@@ -29,6 +30,17 @@ export function garageCountIsFresh(updatedAt: number | null, now = Date.now()): 
   if (updatedAt == null || !Number.isFinite(updatedAt)) return false;
   const age = now - updatedAt;
   return age >= -60_000 && age <= GARAGE_FRESH_MS;
+}
+
+/** First instant a live count is too old, even if the next poll is still pending. */
+export function nextGarageExpiry(garages: readonly GarageMarkerData[]): number | null {
+  let first = Infinity;
+  for (const garage of garages) {
+    if (garage.live && garage.lastUpdated != null) {
+      first = Math.min(first, garage.lastUpdated + GARAGE_FRESH_MS + 1);
+    }
+  }
+  return Number.isFinite(first) ? first : null;
 }
 
 export function occupancyLevel(
@@ -69,7 +81,7 @@ export function presentGarageOccupancy(
     (garage.capacity == null || garage.vacant <= garage.capacity);
 
   if (!countIsUsable) {
-    return { ...garage, vacant: null, live: false, level: "unknown" };
+    return clearGarageLive(garage);
   }
 
   return {
@@ -80,7 +92,7 @@ export function presentGarageOccupancy(
 }
 
 export function clearGarageLive(garage: GarageMarkerData): GarageMarkerData {
-  return { ...garage, vacant: null, live: false, level: "unknown" };
+  return { ...garage, vacant: null, live: false, isOpen: null, level: "unknown" };
 }
 
 function readApiNumber(value: unknown): number | null {
@@ -124,6 +136,7 @@ export function garageFromApi(raw: unknown, now = Date.now()): GarageMarkerData 
       vacant: readApiInt(row.freeSpaces ?? row.vacant),
       capacity: readApiInt(row.capacity),
       live: row.live === true,
+      isOpen: typeof row.isOpen === "boolean" ? row.isOpen : null,
       level: "unknown",
       lastUpdated: readApiNumber(row.updatedAt ?? row.lastUpdated),
     },
@@ -131,7 +144,28 @@ export function garageFromApi(raw: unknown, now = Date.now()): GarageMarkerData 
   );
 }
 
-function garageTariffNotes(tariff: GarageTariff, now: Date): string[] {
+/** Keep the garage and its tariff if a refresh omits or fails to read its row. */
+export function refreshGarages(
+  current: readonly GarageMarkerData[],
+  rows: readonly unknown[],
+  now: number,
+): GarageMarkerData[] {
+  const updates = new Map<string, GarageMarkerData>();
+  for (const row of rows) {
+    const garage = garageFromApi(row, now);
+    if (garage) updates.set(garage.id, garage);
+  }
+  return current.map((garage) => {
+    const update = updates.get(garage.id);
+    if (!update) return clearGarageLive(garage);
+    if (update.lat == null || update.lon == null) {
+      return { ...update, lat: garage.lat, lon: garage.lon };
+    }
+    return update;
+  });
+}
+
+function garageConditions(tariff: GarageTariff): string[] {
   const notes: string[] = [];
   if (tariff.freeHours > 0) {
     notes.push(
@@ -141,10 +175,36 @@ function garageTariffNotes(tariff: GarageTariff, now: Date): string[] {
     );
   }
   if (tariff.weekendOnly) notes.push("Alleen za–zo");
+  return notes;
+}
+
+function garageTariffNotes(tariff: GarageTariff, now: Date): string[] {
+  const notes = garageConditions(tariff);
   if (isGarageDayWindow(now)) {
-    notes.push(`Max. € ${formatEuro(tariff.dayMaxEur)}/dag`);
+    if (tariff.dayMaxEur != null) notes.push(`Max. € ${formatEuro(tariff.dayMaxEur)}/dag`);
   } else {
     notes.push(`Avond max. € ${formatEuro(tariff.nightMaxEur)}`);
+  }
+  return notes;
+}
+
+export function garageSearchNote(id: string, now?: Date) {
+  const tariff = garageTariffForId(id, now);
+  return tariff ? garageConditions(tariff).join(" · ") : "";
+}
+
+export function garagePanelDetails(garage: GarageMarkerData, now = new Date()) {
+  const tariff = garageTariffForId(garage.id, now);
+  const notes = tariff ? garageTariffNotes(tariff, now) : [];
+  if (!garage.live || garage.vacant == null) return notes;
+  if (garage.capacity != null) {
+    notes.push(`${garage.capacity.toLocaleString("nl-NL")} plaatsen`);
+  }
+  const updated = garage.lastUpdated == null ? null : new Date(garage.lastUpdated);
+  if (updated && Number.isFinite(updated.getTime())) {
+    notes.push(
+      `bijgewerkt ${formatInTimeZone(updated, "Europe/Amsterdam", "HH:mm")}`,
+    );
   }
   return notes;
 }
@@ -159,34 +219,27 @@ export function garagePanelCopy(
   secondary: string;
 } {
   const center = garage.shortLabel.toUpperCase();
-  const tariff = garageTariffForId(garage.id);
+  const tariff = garageTariffForId(garage.id, now);
   const hourlyLabel = tariff
     ? `€ ${formatEuro(currentGarageHourlyEur(tariff, now))}/u`
     : null;
-  const notes = tariff ? garageTariffNotes(tariff, now) : [];
+  const notes = garagePanelDetails(garage, now);
 
   if (!garage.live || garage.vacant == null) {
     return {
       left: "GARAGE",
       center,
       right: hourlyLabel ?? "PARKEREN",
-      secondary: notes.length > 0 ? notes.join(" · ") : "Live bezetting niet beschikbaar",
+      secondary: [...notes, "Bezetting onbekend"].join(" · "),
     };
   }
 
-  const right =
-    garage.vacant === 0 ? "VOL" : `${garage.vacant.toLocaleString("nl-NL")} VRIJ`;
+  const right = garage.isOpen === false
+    ? "GESLOTEN"
+    : garage.vacant === 0 ? "VOL" : `${garage.vacant.toLocaleString("nl-NL")} VRIJ`;
   const parts: string[] = [];
   if (hourlyLabel) parts.push(hourlyLabel);
   parts.push(...notes);
-  if (garage.capacity != null) {
-    parts.push(`${garage.capacity.toLocaleString("nl-NL")} plaatsen`);
-  }
-  if (garage.lastUpdated != null) {
-    parts.push(
-      `bijgewerkt ${formatInTimeZone(new Date(garage.lastUpdated), "Europe/Amsterdam", "HH:mm")}`,
-    );
-  }
   if (parts.length === 0) parts.push("Live bezetting via RDW/NPR");
 
   return {

@@ -1,0 +1,70 @@
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: max-content;
+  max-width: min(200px, 60vw);
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid #78a1c9;
+  border-radius: 15px;
+  color: #f5f9ff;
+  background: #152537;
+  box-shadow: 0 3px 12px rgb(3 11 22 / 48%);
+  font-size: 13px;
+  line-height: 1.2;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.marker[aria-pressed="true"] {
+  color: #072449;
+  background: #e4f3ff;
+  border-color: #fff;
+  box-shadow:
+    0 0 0 4px rgb(130 192 245 / 32%),
+    0 4px 14px rgb(3 11 22 / 50%);
+}
+
+.marker:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .marker[aria-pressed="false"]:hover {
+    background: #234363;
+  }
+}
+
+.marker svg {
+  flex-shrink: 0;
+}
+
+.marker span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.marker strong {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}

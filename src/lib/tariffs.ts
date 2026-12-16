@@ -1,14 +1,17 @@
-/**
- * Enschede street parking rules — update this file for new tariff years.
- * Times use Europe/Amsterdam (handled in parking-status.ts).
- */
+const PAID_ZONE_IDS = ["1", "1B", "2", "3", "4", "5", "6", "7", "8"] as const;
+export type PaidZoneId = (typeof PAID_ZONE_IDS)[number];
 
-export type PaidZoneId = "1" | "1B" | "2" | "3" | "4" | "5" | "6" | "7" | "8";
+// https://lokaleregelgeving.overheid.nl/CVDR746130/1 (2026)
+// https://lokaleregelgeving.overheid.nl/CVDR771295/1 (from 1 January 2027)
+const STREET_RATES = {
+  2026: { centre: 3.85, other: 3.45, progressiveCentre: null },
+  2027: { centre: 3.9, other: 3.5, progressiveCentre: { afterMinutes: 120, hourlyEur: 5.8 } },
+} as const;
 
-export const TARIFF_YEAR = 2026;
-
-export const ZONE_1_HOURLY_EUR = 3.85;
-export const ZONE_2_8_HOURLY_EUR = 3.45;
+/** Use the latest published schedule until the next one has been verified. */
+export function tariffYearFor(year: number) {
+  return year >= 2027 ? 2027 : 2026;
+}
 
 const zone1Schedule = {
   weekday: { startHour: 9, startMinute: 0, endHour: 23, endMinute: 0 },
@@ -21,21 +24,22 @@ const zone2Schedule = {
 } as const;
 
 export function normalizeZoneId(raw: string | null | undefined): PaidZoneId | null {
-  if (!raw) return null;
+  if (typeof raw !== "string") return null;
   const z = raw.trim().toUpperCase();
-  if (z === "1") return "1";
-  if (z === "1B") return "1B";
-  const n = Number.parseInt(z, 10);
-  if (n >= 2 && n <= 8) return String(n) as PaidZoneId;
-  return null;
+  return PAID_ZONE_IDS.find((id) => id === z) ?? null;
 }
 
 export function isPremiumZone(zone: PaidZoneId): boolean {
   return zone === "1" || zone === "1B";
 }
 
-export function hourlyRateEur(zone: PaidZoneId): number {
-  return isPremiumZone(zone) ? ZONE_1_HOURLY_EUR : ZONE_2_8_HOURLY_EUR;
+export function hourlyRateEur(zone: PaidZoneId, year: number): number {
+  const rates = STREET_RATES[tariffYearFor(year)];
+  return isPremiumZone(zone) ? rates.centre : rates.other;
+}
+
+export function progressiveTariff(zone: PaidZoneId, year: number) {
+  return isPremiumZone(zone) ? STREET_RATES[tariffYearFor(year)].progressiveCentre : null;
 }
 
 export function paidScheduleForZone(zone: PaidZoneId) {

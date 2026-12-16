@@ -1,23 +1,32 @@
 "use client";
 
+import Image from "next/image";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toZonedTime } from "date-fns-tz";
 import { Crosshair, Minus, Plus } from "lucide-react";
 import {
   MapSearchControl,
   type GeocodeResult,
 } from "@/components/map-search-control";
+import { ParkingEstimator } from "@/components/parking-estimator";
+import type { PriceMarker } from "@/components/parking-map";
+import { compareParking, priceLabel, type Stay } from "@/lib/parking-comparison";
 import { ParkingContextPanel } from "@/components/parking-context-panel";
 import { useGeolocation } from "@/hooks/use-geolocation";
 import { useStableUserZone } from "@/hooks/use-stable-user-zone";
 import { stadserfBoundaryData as stadserfBoundary } from "@/data/stadserf-boundary-data";
-import { findDurationRestriction } from "@/lib/duration-restrictions";
-import { clearGarageLive, garageFromApi, type GarageMarkerData } from "@/lib/garages";
+import {
+  nextGarageExpiry,
+  presentGarageOccupancy,
+  refreshGarages,
+  type GarageMarkerData,
+} from "@/lib/garages";
 import { isRelevantGermanHoliday } from "@/lib/holidays-de";
+import { ENSCHEDE_GARAGES } from "@/lib/npr-garages";
 import {
   hoverReplacesContext,
-  isSameSelectedZone,
+  withCurrentGarage,
   type HoveredMapFeature,
   type MapPanelContext,
 } from "@/lib/panel-context";
@@ -33,18 +42,40 @@ const ParkingMap = dynamic(
   },
 );
 
+const initialGarages: GarageMarkerData[] = ENSCHEDE_GARAGES.map((garage) => ({
+  id: garage.id,
+  label: garage.label,
+  shortLabel: garage.shortLabel,
+  lat: garage.fallbackLatitude,
+  lon: garage.fallbackLongitude,
+  capacity: garage.municipalCapacity,
+  vacant: null,
+  live: false,
+  level: "unknown",
+  lastUpdated: null,
+}));
+
 export function EnskeParkApp() {
   const { state: geoState, retry: retryGeo } = useGeolocation();
   const [zones, setZones] = useState<ZoneCollections | null>(null);
   const [zonesLoading, setZonesLoading] = useState(true);
   const [zonesError, setZonesError] = useState(false);
-  const [garages, setGarages] = useState<GarageMarkerData[]>([]);
+  const [garages, setGarages] = useState(initialGarages);
 
   const [followUser, setFollowUser] = useState(true);
   const [recenterToken, setRecenterToken] = useState(0);
-  const [mapContext, setMapContext] = useState<MapPanelContext | null>(null);
+  const [selection, setMapContext] = useState<MapPanelContext | null>(null);
+  const baseContext = useMemo<MapPanelContext | null>(() => {
+    if (selection?.type !== "destination") return selection;
+    if (isPointInStadserf(selection.lon, selection.lat)) return { type: "stadserf" };
+    // A search can finish before the zone download or while retrying it.
+    const { kind, zoneRaw } = locateUserInZones(selection.lon, selection.lat, null, zones);
+    return { ...selection, kind, zoneRaw };
+  }, [selection, zones]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [estimatorOpen, setEstimatorOpen] = useState(false);
+  const [stay, setStay] = useState<Stay>(120);
+  const [chosenGarage, setChosenGarage] = useState<string | null>(null);
   const [flyTo, setFlyTo] = useState<{ lon: number; lat: number; token: number } | null>(
     null,
   );
@@ -61,9 +92,12 @@ export function EnskeParkApp() {
     setZonesLoading(true);
     setZonesError(false);
     try {
-      const res = await fetch("/api/zones");
+      const res = await fetch("/api/zones", { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error("zones");
       const data = await res.json();
+      if (data?.paid?.type !== "FeatureCollection" || !Array.isArray(data.paid.features) ||
+          !data.paid.features.length || data.permit?.type !== "FeatureCollection" ||
+          !Array.isArray(data.permit.features)) throw new Error("zones");
       setZones({ paid: data.paid, permit: data.permit });
     } catch {
       setZonesError(true);
@@ -77,22 +111,32 @@ export function EnskeParkApp() {
 
   const loadGarages = useCallback(async () => {
     const requestId = ++garageRequestRef.current;
+    let rows: unknown[] = [];
     try {
       const res = await fetch("/api/garages", { cache: "no-store" });
-      if (requestId !== garageRequestRef.current) return;
-      if (!res.ok) throw new Error("garages");
-      const data = await res.json();
-      if (!Array.isArray(data?.garages)) throw new Error("garages");
-      const next = data.garages
-        .map((garage: unknown) => garageFromApi(garage))
-        .filter((garage: GarageMarkerData | null): garage is GarageMarkerData => garage != null);
-      if (next.length === 0) throw new Error("garages");
-      setGarages(next);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.garages)) rows = data.garages;
+      }
     } catch {
-      if (requestId !== garageRequestRef.current) return;
-      setGarages((current) => current.map(clearGarageLive));
+      // An empty update removes live claims while keeping the garage markers.
     }
+    if (requestId !== garageRequestRef.current) return;
+    const now = Date.now();
+    setGarages((current) => refreshGarages(current, rows, now));
   }, []);
+
+  const checkGarageFreshness = useCallback(() => {
+    const now = Date.now();
+    setGarages((current) => current.map((garage) => presentGarageOccupancy(garage, now)));
+  }, []);
+
+  useEffect(() => {
+    const expiry = nextGarageExpiry(garages);
+    if (expiry == null) return;
+    const id = window.setTimeout(checkGarageFreshness, Math.max(0, expiry - Date.now()));
+    return () => window.clearTimeout(id);
+  }, [garages, checkGarageFreshness]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void loadZones(), 0);
@@ -116,7 +160,10 @@ export function EnskeParkApp() {
     const boot = window.setTimeout(refresh, 0);
     interval = window.setInterval(refresh, 60_000);
     const onVisibility = () => {
-      if (document.visibilityState === "visible") refresh();
+      if (document.visibilityState === "visible") {
+        checkGarageFreshness();
+        refresh();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -124,7 +171,7 @@ export function EnskeParkApp() {
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [loadGarages]);
+  }, [loadGarages, checkGarageFreshness]);
 
   const position = geoState.status === "ready" ? geoState.position : null;
   const geoPending = geoState.status === "pending";
@@ -146,11 +193,72 @@ export function EnskeParkApp() {
     );
   }, [position, zones]);
 
-  const userZone = useStableUserZone(rawUserZone);
+  const userZone = useStableUserZone(rawUserZone, Boolean(position && zones));
 
   const userInStadserf = Boolean(
     position && isPointInStadserf(position.lon, position.lat),
   );
+
+  // Recalculate per minute, even when the countdown above the map ticks every second.
+  const minute = clock ? Math.floor(clock.getTime() / 60_000) : null;
+  const comparison = useMemo(() => minute == null ? null : compareParking({
+    context: withCurrentGarage(baseContext, garages),
+    live: position && !userInStadserf && zones ? { ...userZone, ...position } : null,
+    garages,
+    from: new Date(minute * 60_000),
+    stay,
+    chosenGarage,
+  }), [minute, baseContext, garages, position, userInStadserf, zones, userZone, stay, chosenGarage]);
+
+  const alternative = comparison?.nearby?.id === chosenGarage ? comparison.nearby : null;
+  const mapContext: MapPanelContext | null = useMemo(
+    () => alternative ? { type: "garage", garage: alternative.garage } : baseContext,
+    [alternative, baseContext],
+  );
+  const comparing = Boolean(estimatorOpen && comparison);
+  const handlePriceSelect = useCallback((id: string) => {
+    setChosenGarage(id === comparison?.nearby?.id ? id : null);
+  }, [comparison]);
+
+  const priceMarkers = useMemo<PriceMarker[]>(() => {
+    if (!comparing || !comparison || searchOpen) return [];
+    return [comparison.primary, comparison.nearby].flatMap((option) => {
+      if (!option || option.cents == null) return [];
+      const { id, kind, lon, lat, label, cents } = option;
+      return [{ id, kind, lon, lat, label, price: priceLabel(cents),
+        selected: id === (alternative ?? comparison.primary).id }];
+    });
+  }, [comparing, comparison, searchOpen, alternative]);
+  const priceFitKey = priceMarkers.length && comparison
+    ? [baseContext ? [comparison.primary.lon, comparison.primary.lat] : "gps",
+      comparison.primary.id, comparison.nearby?.id].join("|")
+    : null;
+
+  const topRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const [panelInsets, setPanelInsets] = useState({ top: 136, bottom: 220, left: 0 });
+  useLayoutEffect(() => {
+    const top = topRef.current;
+    const inner = top?.querySelector<HTMLElement>(".park-panel-inner");
+    const bottom = bottomRef.current;
+    if (!top || !inner || !bottom) return;
+    const measure = () => {
+      const above = inner.offsetHeight + parseFloat(getComputedStyle(top).paddingTop) + 2;
+      const below = bottom.offsetHeight;
+      const left = top.offsetWidth < window.innerWidth ? top.offsetWidth : 0;
+      setPanelInsets((prev) => prev.top === above && prev.bottom === below && prev.left === left
+        ? prev : { top: above, bottom: below, left });
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(inner);
+    observer.observe(bottom);
+    window.addEventListener("resize", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
 
   const currentZoneLabelKey = useMemo(
     () => activeZoneLabelKey(userZone.kind, userZone.zoneRaw),
@@ -192,14 +300,9 @@ export function EnskeParkApp() {
     if (mapContext?.type === "zone" && mapContext.lon != null && mapContext.lat != null) {
       return { lon: mapContext.lon, lat: mapContext.lat };
     }
-    if (position) return { lon: position.lon, lat: position.lat };
+    if (!mapContext && position) return { lon: position.lon, lat: position.lat };
     return null;
   }, [hoveredZone, mapContext, position]);
-
-  const durationRestriction = useMemo(() => {
-    if (!panelPoint) return null;
-    return findDurationRestriction(panelPoint.lon, panelPoint.lat);
-  }, [panelPoint]);
 
   const needsLiveCountdown = useMemo(() => {
     const now = clock ?? new Date();
@@ -259,6 +362,7 @@ export function EnskeParkApp() {
 
   const clearContext = useCallback(() => {
     setMapContext(null);
+    setChosenGarage(null);
     setHoveredZone(null);
     setEstimatorOpen(false);
     setSearchOpen(false);
@@ -266,6 +370,14 @@ export function EnskeParkApp() {
   }, []);
 
   const handleUserMovedMap = useCallback(() => setFollowUser(false), []);
+
+  const beginSelection = useCallback(() => {
+    setFollowUser(false);
+    setSearchOpen(false);
+    setHoveredZone(null);
+    setChosenGarage(null);
+    setEstimatorOpen(true);
+  }, []);
 
   const handleZoneSelect = useCallback(
     (payload: {
@@ -275,11 +387,7 @@ export function EnskeParkApp() {
       lon?: number;
       lat?: number;
     }) => {
-      if (isSameSelectedZone(mapContext, payload.kind, payload.zoneRaw)) {
-        clearContext();
-        return;
-      }
-      setEstimatorOpen(false);
+      beginSelection();
       setMapContext({
         type: "zone",
         kind: payload.kind,
@@ -288,29 +396,28 @@ export function EnskeParkApp() {
         lat: payload.lat,
       });
     },
-    [clearContext, mapContext],
+    [beginSelection],
   );
 
   const handleGarageSelect = useCallback((garage: GarageMarkerData) => {
-    setEstimatorOpen(false);
+    beginSelection();
     setMapContext({ type: "garage", garage });
-  }, []);
+  }, [beginSelection]);
 
   const handleStadserfSelect = useCallback(() => {
-    setEstimatorOpen(false);
+    beginSelection();
     setMapContext({ type: "stadserf" });
-  }, []);
+  }, [beginSelection]);
 
   const handleStadserfAccessSelect = useCallback((id: string) => {
-    setEstimatorOpen(false);
+    beginSelection();
     setMapContext({ type: "stadserf-access", id });
-  }, []);
+  }, [beginSelection]);
 
   const handleMapBackgroundClick = useCallback(
     (payload: { lon: number; lat: number }) => {
-      setHoveredZone(null);
-      setEstimatorOpen(false);
-      setSearchOpen(false);
+      beginSelection();
+      if (!zones) return;
       const match = locateUserInZones(
         payload.lon,
         payload.lat,
@@ -335,7 +442,7 @@ export function EnskeParkApp() {
         zoneRaw: null,
       });
     },
-    [zones],
+    [beginSelection, zones],
   );
 
   const handleZoneHoverChange = useCallback((hover: HoveredMapFeature | null) => {
@@ -344,7 +451,7 @@ export function EnskeParkApp() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
       const target = event.target;
       if (
         target instanceof HTMLElement &&
@@ -358,40 +465,40 @@ export function EnskeParkApp() {
         setSearchOpen(false);
         return;
       }
-      if (mapContext == null) return;
+      if (mapContext == null && !comparing) return;
       event.preventDefault();
       clearContext();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clearContext, mapContext, searchOpen]);
+  }, [clearContext, comparing, mapContext, searchOpen]);
 
   const handleSearchSelect = useCallback(
     (result: GeocodeResult) => {
-      if (!zones) return;
-      const match = locateUserInZones(result.lon, result.lat, null, zones);
-      setFollowUser(false);
+      beginSelection();
       setFlyTo({ lon: result.lon, lat: result.lat, token: Date.now() });
-      setEstimatorOpen(false);
       setMapContext({
         type: "destination",
         label: result.label,
         lon: result.lon,
         lat: result.lat,
-        kind: match.kind,
-        zoneRaw: match.zoneRaw,
+        kind: "outside",
+        zoneRaw: null,
       });
     },
-    [zones],
+    [beginSelection],
   );
 
-  const destinationPin =
-    mapContext?.type === "destination"
-      ? { lon: mapContext.lon, lat: mapContext.lat }
-      : null;
+  const destinationPin = useMemo(() => selection?.type === "destination"
+    ? { lon: selection.lon, lat: selection.lat }
+    : null, [selection]);
 
   return (
-    <div className="relative h-[100dvh] w-full overflow-hidden bg-[var(--background)]">
+    <div
+      className="relative h-[100dvh] w-full overflow-hidden bg-[var(--background)]"
+      data-comparison={comparing && !searchOpen}
+      style={{ "--cost-height": `${panelInsets.bottom}px` } as CSSProperties}
+    >
       <div className="map-vignette pointer-events-none absolute inset-0 z-[1]" aria-hidden />
       <ParkingMap
         zones={zones}
@@ -405,6 +512,10 @@ export function EnskeParkApp() {
         garages={garages}
         stadserfBoundary={stadserfBoundary}
         destination={destinationPin}
+        priceMarkers={priceMarkers}
+        priceFitKey={priceFitKey && `${priceFitKey}|${panelInsets.left}`}
+        onPriceSelect={handlePriceSelect}
+        panelInsets={panelInsets}
         flyTo={flyTo}
         onMapBackgroundClick={handleMapBackgroundClick}
         recenterToken={recenterToken}
@@ -420,18 +531,19 @@ export function EnskeParkApp() {
           mapContext?.type === "stadserf-access" ? mapContext.id : null
         }
         selectedGarageId={mapContext?.type === "garage" ? mapContext.garage.id : null}
-        selectionActive={mapContext != null && mapContext.type !== "live"}
+        selectionActive={searchOpen || comparing || (mapContext != null && mapContext.type !== "live")}
         onZoneHoverChange={handleZoneHoverChange}
       />
 
       <div
-        className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center"
+        ref={topRef}
+        className="park-status-dock pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center"
+        hidden={searchOpen}
         style={{ paddingTop: "max(12px, env(safe-area-inset-top))" }}
       >
         <ParkingContextPanel
           snapshot={snapshot}
           locationKind={userZone.kind}
-          zoneRaw={userZone.zoneRaw}
           nearBoundary={userZone.nearBoundary}
           zonesLoading={zonesLoading}
           zonesError={zonesError}
@@ -440,24 +552,16 @@ export function EnskeParkApp() {
           geoUnavailableMessage={
             geoState.status === "unavailable" ? geoState.message : null
           }
-          onRetryGeo={retryGeo}
+          onRetryGeo={() => {
+            setFollowUser(true);
+            retryGeo();
+          }}
           germanHoliday={germanHoliday}
           busyUpgrade={busyUpgrade}
-          mapContext={mapContext}
-          hoveredZone={
-            hoveredZone?.kind === "garage"
-              ? {
-                  kind: "garage",
-                  garage:
-                    garages.find((garage) => garage.id === hoveredZone.garage.id) ??
-                    hoveredZone.garage,
-                }
-              : hoveredZone
-          }
+          mapContext={withCurrentGarage(mapContext, garages)}
+          hoveredZone={withCurrentGarage(hoveredZone, garages)}
           userInStadserf={userInStadserf}
-          durationRestriction={durationRestriction}
-          estimatorOpen={estimatorOpen}
-          onEstimatorOpenChange={setEstimatorOpen}
+          onRetryZones={loadZones}
           onClearContext={clearContext}
           clock={clock ?? undefined}
           panelLon={panelPoint?.lon ?? null}
@@ -466,10 +570,31 @@ export function EnskeParkApp() {
       </div>
 
       <div
+        ref={bottomRef}
+        className="park-cost-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center"
+        hidden={!comparison || searchOpen}
+      >
+        {comparison && (
+          <ParkingEstimator
+            comparison={comparison}
+            live={baseContext == null && !alternative}
+            garageSelected={Boolean(alternative)}
+            stay={stay}
+            onStay={setStay}
+            open={estimatorOpen}
+            onOpen={(open) => {
+              setHoveredZone(null);
+              setEstimatorOpen(open);
+            }}
+            onSelect={handlePriceSelect}
+          />
+        )}
+      </div>
+
+      <div
         className="map-attribution pointer-events-none absolute z-[25]"
         style={{
           left: "max(8px, env(safe-area-inset-left))",
-          bottom: "max(4px, env(safe-area-inset-bottom))",
         }}
       >
         <p className="map-attribution-text">
@@ -495,23 +620,32 @@ export function EnskeParkApp() {
 
       <div
         className="map-controls map-control-dock absolute z-20 items-end"
+        data-search={searchOpen}
         style={{
           right: "max(12px, env(safe-area-inset-right))",
-          bottom: "max(12px, env(safe-area-inset-bottom))",
         }}
       >
         <MapSearchControl
           open={searchOpen}
           onOpenChange={setSearchOpen}
           onSelect={handleSearchSelect}
+          garages={garages}
+          clock={clock ?? undefined}
+          onGarageSelect={(garage) => {
+            handleGarageSelect(garage);
+            if (garage.lon != null && garage.lat != null) {
+              setFlyTo({ lon: garage.lon, lat: garage.lat, token: Date.now() });
+            }
+          }}
         />
         <button
           type="button"
           className={`map-float-btn${followUser && position ? " map-float-btn--active" : ""}`}
           aria-label="Naar mijn locatie"
-          disabled={!position}
+          disabled={geoPending}
           onClick={() => {
             clearContext();
+            if (!position) retryGeo();
             setFollowUser(true);
             setRecenterToken((t) => t + 1);
           }}
@@ -523,7 +657,7 @@ export function EnskeParkApp() {
             <button
               type="button"
               className="map-float-btn map-float-btn--zoom"
-              aria-label="Zoom in"
+              aria-label="Inzoomen"
               onClick={() => setZoomStep({ dir: 1, token: Date.now() })}
             >
               <Plus className="h-[1.125rem] w-[1.125rem]" strokeWidth={2} aria-hidden />
@@ -531,7 +665,7 @@ export function EnskeParkApp() {
             <button
               type="button"
               className="map-float-btn map-float-btn--zoom"
-              aria-label="Zoom out"
+              aria-label="Uitzoomen"
               onClick={() => setZoomStep({ dir: -1, token: Date.now() })}
             >
               <Minus className="h-[1.125rem] w-[1.125rem]" strokeWidth={2} aria-hidden />
@@ -543,9 +677,9 @@ export function EnskeParkApp() {
             type="button"
             className="map-float-btn"
             aria-label="Over Enske Park"
-            onClick={() => setMapContext({ type: "info" })}
+            onClick={() => { clearContext(); setMapContext({ type: "info" }); }}
           >
-            <img
+            <Image
               src="/icon.png"
               alt=""
               width={22}

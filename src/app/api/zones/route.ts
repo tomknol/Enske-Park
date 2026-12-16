@@ -15,6 +15,7 @@ async function fetchLayer(layerId: number): Promise<FeatureCollection> {
     });
 
   const res = await fetch(url, {
+    signal: AbortSignal.timeout(10_000),
     next: { revalidate: 3600 },
     headers: { Accept: "application/json" },
   });
@@ -24,6 +25,12 @@ async function fetchLayer(layerId: number): Promise<FeatureCollection> {
   }
 
   const data = (await res.json()) as FeatureCollection;
+  if (data?.type !== "FeatureCollection" || !Array.isArray(data.features) || !data.features.length ||
+      data.features.some(({ geometry }) => !geometry ||
+        (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon") ||
+        !geometry.coordinates?.length)) {
+    throw new Error(`Invalid ArcGIS layer ${layerId}`);
+  }
   return data;
 }
 
@@ -35,7 +42,12 @@ export async function GET() {
       ...permitRaw,
       features: permitRaw.features.map((f) => ({
         ...f,
-        properties: { ...f.properties, layer: "permit" as const },
+        // This layer identifies streets by STRAAT. Keep selection and highlighting local to one street.
+        properties: {
+          ...f.properties,
+          ZONE: f.properties?.ZONE ?? f.properties?.STRAAT ?? null,
+          layer: "permit" as const,
+        },
       })),
     };
 

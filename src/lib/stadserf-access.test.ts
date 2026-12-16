@@ -6,8 +6,11 @@ import { fromZonedTime } from "date-fns-tz";
 import { resolveMapActivation } from "@/lib/map-activation";
 import {
   formatStadserfDayPermitPrice,
+  resolveStadserfStatus,
+  stadserfAccessHoverFact,
   stadserfAccessWindowCopy,
   stadserfPolygonFeature,
+  stadserfSelectedDetails,
 } from "@/lib/stadserf";
 import {
   buildStadserfAccessCollection,
@@ -97,9 +100,19 @@ describe("stadserf access panel copy", () => {
   it("reuses the day-access exemption outside the window", () => {
     const copy = stadserfAccessWindowCopy(ams(2026, 10, 12, 11, 0, 0));
     expect(copy.title).toBe("Ontheffing vereist");
-    expect(copy.detail).toBe(
-      `Dagontheffing toegang ${formatStadserfDayPermitPrice()}`,
-    );
+    expect(copy.detail).toBe("Dagontheffing toegang € 17,25");
+  });
+
+  it.each([
+    ["2026-12-31T22:59:59.999Z", "€ 17,25"],
+    ["2026-12-31T23:00:00Z", "€ 19,15"],
+  ])("shows the same local day permit fee across all views at %s", (instant, fee) => {
+    const now = new Date(instant);
+    expect(formatStadserfDayPermitPrice(now)).toBe(fee);
+    expect(resolveStadserfStatus(now).fact).toContain(fee);
+    expect(stadserfAccessHoverFact(now)).toContain(fee);
+    expect(stadserfAccessWindowCopy(now).detail).toContain(fee);
+    expect(stadserfSelectedDetails(now).lines.join(" ")).toContain(fee);
   });
 });
 
