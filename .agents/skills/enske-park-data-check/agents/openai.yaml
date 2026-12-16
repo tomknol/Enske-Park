@@ -1,0 +1,4 @@
+interface:
+  display_name: "Enske Park · Parkeerdata"
+  short_description: "Vergelijk parkeerregels en live data met de app"
+  default_prompt: "Gebruik $enske-park-data-check om de parkeerdata van Enske Park te controleren en meld afwijkingen met bron en ingangsdatum."
