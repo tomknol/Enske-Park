@@ -132,6 +132,35 @@ test("an open garage panel follows the live count and drops it before the next p
 test.describe("parking without GPS", () => {
   test.use({ permissions: [] });
 
+  test("opens Kode Works separately and keeps the map sources accessible", async ({ page, context }) => {
+    const url = "https://kode-works.vercel.app/";
+    const name = "developed by Kode Works (opens in a new tab)";
+    await context.route(url, (route) => route.fulfill({ contentType: "text/html", body: "<title>Kode Works</title>" }));
+    await page.goto("/");
+    const credit = page.getByRole("link", { name, exact: true });
+    await expect(credit).toHaveText("developed by Kode Works");
+    await expect(credit).toHaveAttribute("href", url);
+    await expect(credit).toHaveAttribute("rel", /noopener/);
+    await expect(credit).toBeInViewport({ ratio: 1 });
+    await expect(credit).toHaveCSS("min-height", "44px");
+    await credit.focus();
+    const opened = page.waitForEvent("popup");
+    await credit.press("Enter");
+    const website = await opened;
+    await expect(website).toHaveURL(url);
+    await website.close();
+
+    await page.getByRole("button", { name: "Over Enske Park" }).click();
+    const info = page.getByRole("region", { name: "Parkeerstatus" });
+    const infoCredit = info.getByRole("link", { name, exact: true });
+    await expect(infoCredit).toBeVisible();
+    await expect(infoCredit).toHaveText("developed by Kode Works");
+    await expect(info.getByText(/^v\d+\.\d+\.\d+$/)).toBeVisible();
+    await expect(credit).toHaveCount(1);
+    await expect(page.getByRole("link", { name: /OpenStreetMap/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: "OpenFreeMap" })).toBeVisible();
+  });
+
   test("finds a garage locally, with special conditions and no false occupancy", async ({ page }) => {
     const queries: string[] = [];
     await page.route("**/api/geocode**", (route) => {

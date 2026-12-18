@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { EnskeParkApp } from "@/components/enske-park-app";
+import packageInfo from "../../package.json";
 
 export default function Home() {
   return (
@@ -13,7 +14,7 @@ export default function Home() {
           </div>
         }
       >
-        <EnskeParkApp />
+        <EnskeParkApp appVersion={packageInfo.version} />
       </Suspense>
     </>
   );

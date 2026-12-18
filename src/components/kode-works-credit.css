@@ -1,0 +1,65 @@
+a.cw-credit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0 0.58em;
+  min-height: 44px;
+  max-width: 100%;
+  flex-wrap: wrap;
+  vertical-align: middle;
+  color: var(--map-text-secondary);
+  font: inherit;
+  font-size: var(--cw-size, max(12px, 0.8125rem));
+  line-height: 1.45;
+  letter-spacing: normal;
+  text-decoration: none;
+  text-transform: none;
+  touch-action: manipulation;
+  pointer-events: auto;
+  border-radius: 9px;
+}
+
+a.cw-credit:focus-visible {
+  outline: 2px solid var(--map-accent);
+  outline-offset: -2px;
+}
+
+.cw-credit .cw-byline {
+  opacity: 0.85;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.cw-credit .cw-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.31em;
+  color: var(--map-text);
+  white-space: nowrap;
+  font: 680 1.08em/1.2 system-ui, sans-serif;
+  letter-spacing: -0.042em;
+}
+
+.cw-credit .cw-name svg {
+  display: block;
+  width: 1.14em;
+  height: 0.79em;
+  flex: none;
+  color: #a7d8ff;
+  overflow: visible;
+}
+
+.cw-credit:is(:hover, :focus-visible) .cw-byline { opacity: 1; }
+.cw-credit:is(:hover, :focus-visible) .cw-name { color: #a7d8ff; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .cw-credit .cw-byline { transition: opacity 0.2s ease; }
+  .cw-credit svg g {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.25, 1);
+  }
+  .cw-credit:is(:hover, :focus-visible) g:first-child { transform: translateX(-10%); }
+  .cw-credit:is(:hover, :focus-visible) g:nth-child(2) { transform: translate(1%, -8%); }
+  .cw-credit:is(:hover, :focus-visible) g:last-child { transform: translate(9%, 5%); }
+}

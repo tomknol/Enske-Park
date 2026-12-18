@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { KodeWorksCredit } from "@/components/kode-works-credit";
 import { StreetSummary, GarageSummary } from "@/components/parking-summary";
 import type { LocationKind, ParkingSnapshot, StatusPanelContext } from "@/lib/parking-status";
 import { resolveParkingAtLocation } from "@/lib/parking-status";
@@ -29,6 +30,7 @@ import { MOTION, motionMs, prefersReducedMotion } from "@/lib/motion";
 import { hoverMotionId, panelMotionKey } from "@/lib/panel-motion";
 
 type ParkingContextPanelProps = {
+  appVersion: string;
   snapshot: ParkingSnapshot;
   locationKind: LocationKind | "outside";
   nearBoundary: boolean;
@@ -396,6 +398,10 @@ function PanelContents(props: ParkingContextPanelProps) {
           OpenStreetMap. Bij het zoeken naar een adres gaat je zoekopdracht naar Nominatim.
           Bij het openen van een route krijgt de gekozen kaartendienst de bestemming.
         </p>
+        <footer className="park-info-footer" aria-label="Ontwikkelaar en versie">
+          <KodeWorksCredit />
+          <small>v{props.appVersion}</small>
+        </footer>
       </div>
     );
   }

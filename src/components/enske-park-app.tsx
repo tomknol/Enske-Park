@@ -10,6 +10,7 @@ import {
   type GeocodeResult,
 } from "@/components/map-search-control";
 import { ParkingEstimator } from "@/components/parking-estimator";
+import { KodeWorksCredit } from "@/components/kode-works-credit";
 import type { PriceMarker } from "@/components/parking-map";
 import { compareParking, priceLabel, type Stay } from "@/lib/parking-comparison";
 import { ParkingContextPanel } from "@/components/parking-context-panel";
@@ -55,7 +56,7 @@ const initialGarages: GarageMarkerData[] = ENSCHEDE_GARAGES.map((garage) => ({
   lastUpdated: null,
 }));
 
-export function EnskeParkApp() {
+export function EnskeParkApp({ appVersion }: { appVersion: string }) {
   const { state: geoState, retry: retryGeo } = useGeolocation();
   const [zones, setZones] = useState<ZoneCollections | null>(null);
   const [zonesLoading, setZonesLoading] = useState(true);
@@ -542,6 +543,7 @@ export function EnskeParkApp() {
         style={{ paddingTop: "max(12px, env(safe-area-inset-top))" }}
       >
         <ParkingContextPanel
+          appVersion={appVersion}
           snapshot={snapshot}
           locationKind={userZone.kind}
           nearBoundary={userZone.nearBoundary}
@@ -591,12 +593,12 @@ export function EnskeParkApp() {
         )}
       </div>
 
-      <div
+      <footer
         className="map-attribution pointer-events-none absolute z-[25]"
-        style={{
-          left: "max(8px, env(safe-area-inset-left))",
-        }}
+        data-costs={Boolean(comparison && !searchOpen)}
+        aria-label="Kaartbronnen en ontwikkeling"
       >
+        {!searchOpen && mapContext?.type !== "info" && <KodeWorksCredit />}
         <p className="map-attribution-text">
           <a
             className="map-attribution-link"
@@ -616,7 +618,7 @@ export function EnskeParkApp() {
             OpenFreeMap
           </a>
         </p>
-      </div>
+      </footer>
 
       <div
         className="map-controls map-control-dock absolute z-20 items-end"
